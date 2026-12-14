@@ -57,7 +57,7 @@ meter { width: 100%; }
 <body>
 <canvas id="arena" aria-label="Arena gry"></canvas>
 <div id="hud" class="hud" hidden>
-  <div class="readout"><strong id="health">HP 10 / 10</strong><meter id="meter" min="0" max="10" value="10" aria-label="Zdrowie"></meter><span id="score"></span><span id="ammo"></span></div>
+  <div class="readout"><strong id="health">HP 10 / 10</strong><meter id="meter" min="0" max="10" value="10" aria-label="Zdrowie"></meter><span id="score"></span><span id="xp"></span><span id="ammo"></span></div>
   <button id="pause-button">Pauza</button>
 </div>
 <div id="touch" class="touch" hidden>
@@ -96,7 +96,7 @@ meter { width: 100%; }
     <h2>Instrukcja</h2>
     <p>Poruszaj się klawiszami WSAD lub joystickiem. Broń samoczynnie celuje i strzela do najbliższego zombie w zasięgu.</p>
     <p>Masz 10 HP. Zombie zadają obrażenia tylko z bliska. Wciśnij Esc lub wybierz Pauzę, aby zatrzymać grę albo zmienić interfejs.</p>
-    <p>Podnieś neonową gwiazdkę i rozwiąż działanie, aby wybrać nagrodę. Podczas pytania i wyboru nagrody arena stoi, a czas biegnie.</p>
+    <p>Zbieraj zielone punkty EXP po pokonanych zombie. Każdy awans tworzy neonową gwiazdkę. Wejdź w nią i rozwiąż działanie, aby wybrać nagrodę. Podczas pytania i wyboru nagrody arena stoi, a czas biegnie.</p>
     <p>Klawisze 1–4 i spacja są przeznaczone na przyszłe umiejętności.</p>
     <button class="back">Wróć</button>
   </section>
@@ -144,7 +144,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.2.1';
+const version = '0.3.0';
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -165,12 +165,17 @@ const specials = {
 const playerUpgrades = {
   health: 'Maksymalne HP',
   speed: 'Szybkość ruchu',
+  xpRange: 'Zasięg zbierania EXP',
   healing: 'Szansa na odzyskanie HP po zabiciu'
 };
 const starColors = ['#66f5dd', '#ff67ca', '#e6ff72', '#8e9bff'];
 const size = 2400;
 const radius = 19;
 const zombieHalf = 9.5;
+const zombieSpeed = 51.5;
+const zombieSpacing = zombieHalf * 2 + .75;
+const starReach = radius + 12;
+const xpRangeLevels = 5;
 const keys = new Set();
 const layouts = document.querySelectorAll('.layout');
 const challengeClocks = document.querySelectorAll('.challenge-clock');
@@ -233,7 +238,8 @@ function menu() {
 function start() {
   game = {
     x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, worldTime: 0, kills: 0,
-    invulnerable: 0, spawnIn: .5 / .9, zombies: [], bullets: [], stars: [],
+    invulnerable: 0, spawnIn: .5 / .9, zombies: [], bullets: [], stars: [], xpDrops: [],
+    xp: 0, xpNeeded: 10, level: 1,
     arsenal: [createWeapon(byId('weapon').value)], playerLevels: {},
     weaponProgress: 0, bans: 5, rerolls: 5, banned: new Set()
   };
@@ -372,7 +378,8 @@ byId('abandon').onclick = () => setMode('play');
 function upgradePool() {
   const entries = [];
   for (const [stat, name] of Object.entries(playerUpgrades)) {
-    entries.push({ id: 'player:' + stat, stat, name, levels: game.playerLevels, max: 10 });
+    entries.push({ id: 'player:' + stat, stat, name, levels: game.playerLevels,
+      max: stat === 'xpRange' ? xpRangeLevels : 10 });
   }
   for (const weapon of game.arsenal) {
     const name = weapons[weapon.id].name;
@@ -417,6 +424,7 @@ function openReward() {
 function upgradeDescription(choice, next) {
   switch (choice.stat) {
     case 'health': return '+1 maks. HP i +1 bieżącego HP';
+    case 'xpRange': return 'Promień zbierania: ' + Math.round(xpRadius(next)) + ' px na tym ekranie';
     case 'speed': return '+' + 5 * next + '% szybkości łącznie';
     case 'healing': return (next / 2).toLocaleString('pl') + '% szansy na +1 HP';
     case 'special':
@@ -502,6 +510,8 @@ function updateHud() {
   if (byId('health').textContent !== health) byId('health').textContent = health;
   if (byId('meter').value !== game.hp) byId('meter').value = game.hp;
   if (byId('score').textContent !== score) byId('score').textContent = score;
+  const xp = 'Poz. ' + game.level + ' · EXP ' + game.xp + '/' + game.xpNeeded;
+  if (byId('xp').textContent !== xp) byId('xp').textContent = xp;
   if (mode === 'question' || mode === 'reward') {
     const clock = 'Czas gry · ' + Math.floor(game.time) + ' s';
     for (const label of challengeClocks) {
@@ -520,6 +530,8 @@ function spawn() {
     const x = clamp(game.x + Math.cos(direction) * distance, zombieHalf, size - zombieHalf);
     const y = clamp(game.y + Math.sin(direction) * distance, zombieHalf, size - zombieHalf);
     if (Math.hypot(x - game.x, y - game.y) < distance * .85) continue;
+    if (game.zombies.some(zombie => Math.abs(zombie.x - x) < zombieSpacing &&
+      Math.abs(zombie.y - y) < zombieSpacing)) continue;
     game.zombies.push({ x, y, hp: 6, stun: 0 });
     return;
   }
@@ -573,7 +585,7 @@ function fire(dt) {
 }
 function defeat(zombie) {
   game.kills++;
-  if (Math.random() < .01) game.stars.push({ x: zombie.x, y: zombie.y });
+  game.xpDrops.push({ x: zombie.x, y: zombie.y });
   const healing = (game.playerLevels.healing || 0) * .005;
   if (healing && game.hp < maxHp() && Math.random() < healing) game.hp++;
 }
@@ -610,6 +622,59 @@ function updateBullets(dt) {
   game.zombies = game.zombies.filter(zombie => zombie.hp > 0);
   game.bullets = game.bullets.filter(b => b.remaining > 0 && b.x > 0 && b.x < size && b.y > 0 && b.y < size);
 }
+function xpRadius(level = game.playerLevels.xpRange || 0) {
+  const base = radius * 2;
+  const max = Math.max(base, Math.min(width, height) * .46);
+  return base + (max - base) * level / xpRangeLevels;
+}
+function spawnStar() {
+  const insetX = Math.min(20, width / 4);
+  const insetY = Math.min(20, height / 4);
+  const left = Math.max(14, game.x - width / 2 + insetX);
+  const right = Math.min(size - 14, game.x + width / 2 - insetX);
+  const top = Math.max(14, game.y - height / 2 + insetY);
+  const bottom = Math.min(size - 14, game.y + height / 2 - insetY);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const x = left + Math.random() * (right - left);
+    const y = top + Math.random() * (bottom - top);
+    if (Math.hypot(x - game.x, y - game.y) <= starReach + 12) continue;
+    if (game.stars.some(star => Math.hypot(x - star.x, y - star.y) < 30)) continue;
+    game.stars.push({ x, y });
+    return;
+  }
+  game.stars.push({
+    x: game.x - left > right - game.x ? left : right,
+    y: game.y - top > bottom - game.y ? top : bottom
+  });
+}
+function collectXp() {
+  const range = xpRadius();
+  game.xpDrops = game.xpDrops.filter(drop => {
+    if (Math.hypot(drop.x - game.x, drop.y - game.y) > range) return true;
+    game.xp++;
+    return false;
+  });
+  while (game.xp >= game.xpNeeded) {
+    game.xp -= game.xpNeeded;
+    game.xpNeeded += 6;
+    game.level++;
+    spawnStar();
+  }
+}
+function moveZombieOnAxis(zombie, axis, crossAxis, delta) {
+  if (!delta) return;
+  const origin = zombie[axis];
+  let target = clamp(origin + delta, zombieHalf, size - zombieHalf);
+  for (const other of game.zombies) {
+    if (other === zombie || Math.abs(zombie[crossAxis] - other[crossAxis]) >= zombieSpacing - 1e-8) continue;
+    if (delta > 0 && other[axis] > origin) {
+      target = Math.min(target, Math.max(origin, other[axis] - zombieSpacing));
+    } else if (delta < 0 && other[axis] < origin) {
+      target = Math.max(target, Math.min(origin, other[axis] + zombieSpacing));
+    }
+  }
+  zombie[axis] = target;
+}
 function update(dt) {
   game.worldTime += dt;
   game.invulnerable -= dt;
@@ -619,7 +684,8 @@ function update(dt) {
   const speed = 205 * (1 + (game.playerLevels.speed || 0) * .05);
   game.x = clamp(game.x + x / scale * speed * dt, radius, size - radius);
   game.y = clamp(game.y + y / scale * speed * dt, radius, size - radius);
-  const star = game.stars.findIndex(item => Math.hypot(item.x - game.x, item.y - game.y) <= radius + 12);
+  collectXp();
+  const star = game.stars.findIndex(item => Math.hypot(item.x - game.x, item.y - game.y) <= starReach);
   if (star !== -1) {
     game.stars.splice(star, 1);
     collectStar();
@@ -641,12 +707,13 @@ function update(dt) {
     const dx = game.x - zombie.x;
     const dy = game.y - zombie.y;
     const distance = Math.hypot(dx, dy);
-    const step = Math.min(103 * dt, Math.max(0, distance - radius - zombieHalf));
+    const step = Math.min(zombieSpeed * dt, Math.max(0, distance - radius - zombieHalf));
     if (step > 0) {
-      zombie.x += dx / distance * step;
-      zombie.y += dy / distance * step;
+      moveZombieOnAxis(zombie, 'x', 'y', dx / distance * step);
+      moveZombieOnAxis(zombie, 'y', 'x', dy / distance * step);
     }
-    if (distance - step <= radius + zombieHalf + .001 && game.invulnerable <= 0) {
+    const contact = Math.hypot(game.x - zombie.x, game.y - zombie.y);
+    if (contact <= radius + zombieHalf + .001 && game.invulnerable <= 0) {
       game.hp--;
       game.invulnerable = .85;
       if (!game.hp) break;
@@ -694,6 +761,17 @@ function draw() {
   ctx.lineWidth = 8;
   ctx.strokeRect(-4, -4, size + 8, size + 8);
   if (!playing) return;
+  ctx.fillStyle = '#77eaa5';
+  ctx.beginPath();
+  for (const drop of game.xpDrops) {
+    if (drop.x < left || drop.x > right || drop.y < top || drop.y > bottom) continue;
+    ctx.moveTo(drop.x, drop.y - 5);
+    ctx.lineTo(drop.x + 4, drop.y);
+    ctx.lineTo(drop.x, drop.y + 5);
+    ctx.lineTo(drop.x - 4, drop.y);
+    ctx.closePath();
+  }
+  ctx.fill();
   ctx.save();
   ctx.strokeStyle = starColors[Math.floor(game.worldTime / .5) % starColors.length];
   ctx.shadowColor = ctx.strokeStyle;
@@ -714,8 +792,12 @@ function draw() {
   }
   ctx.restore();
   for (const zombie of game.zombies) {
-    ctx.fillStyle = zombie.stun > 0 ? '#b1a6ff' : '#fff';
-    ctx.fillRect(zombie.x - zombieHalf, zombie.y - zombieHalf, zombieHalf * 2, zombieHalf * 2);
+    ctx.fillStyle = zombie.stun > 0 ? '#514b75' : '#606872';
+    ctx.strokeStyle = zombie.stun > 0 ? '#b1a6ff' : '#fff';
+    ctx.lineWidth = 2;
+    const edge = zombieHalf - ctx.lineWidth / 2;
+    ctx.fillRect(zombie.x - edge, zombie.y - edge, edge * 2, edge * 2);
+    ctx.strokeRect(zombie.x - edge, zombie.y - edge, edge * 2, edge * 2);
   }
   ctx.strokeStyle = '#66f5dd';
   ctx.lineWidth = 3;
