@@ -128,7 +128,7 @@ meter { width: 100%; }
 </div>
 <div id="reward" class="screen shade" hidden>
   <section class="card treasure-card">
-    <h2>Wybierz nagrodę</h2>
+    <h2 id="reward-title">Wybierz nagrodę</h2>
     <div class="challenge-clock"></div>
     <div id="choices" class="stack"></div>
     <div class="actions">
@@ -144,7 +144,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.2.0';
+const version = '0.2.1';
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -233,7 +233,7 @@ function menu() {
 function start() {
   game = {
     x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, worldTime: 0, kills: 0,
-    invulnerable: 0, spawnIn: .5, zombies: [], bullets: [], stars: [],
+    invulnerable: 0, spawnIn: .5 / .9, zombies: [], bullets: [], stars: [],
     arsenal: [createWeapon(byId('weapon').value)], playerLevels: {},
     weaponProgress: 0, bans: 5, rerolls: 5, banned: new Set()
   };
@@ -391,7 +391,6 @@ function rollUpgrades(previous = []) {
   const fresh = pool.filter(entry => !previous.includes(entry.id));
   const repeats = pool.filter(entry => previous.includes(entry.id));
   const choices = [];
-  if (game.weaponOffer) choices.push({ weapon: game.weaponOffer });
   while (choices.length < 3 && (fresh.length || repeats.length)) {
     choices.push(pick(fresh.length ? fresh : repeats));
   }
@@ -400,16 +399,19 @@ function rollUpgrades(previous = []) {
   renderReward();
 }
 function openReward() {
-  game.weaponOffer = null;
-  if (game.arsenal.length < Object.keys(weapons).length) {
-    game.weaponProgress++;
-    if (Math.random() < Math.min(1, game.weaponProgress / 10)) {
-      const remaining = Object.keys(weapons).filter(id => !game.arsenal.some(weapon => weapon.id === id));
-      game.weaponOffer = pick(remaining);
-      game.weaponProgress = 0;
-    }
+  const remaining = Object.keys(weapons).filter(id => !game.arsenal.some(weapon => weapon.id === id));
+  const offerWeapons = remaining.length > 0 &&
+    Math.random() < Math.min(1, ++game.weaponProgress / 10);
+  byId('reward-title').textContent = offerWeapons ? 'Wybierz broń' : 'Wybierz nagrodę';
+  if (offerWeapons) {
+    game.weaponProgress = 0;
+    game.choices = Array.from({ length: 3 }, (_, index) =>
+      index < remaining.length ? { weapon: remaining[index] } : { empty: true });
+    game.banMode = false;
+    renderReward();
+  } else {
+    rollUpgrades();
   }
-  rollUpgrades();
   setMode('reward');
 }
 function upgradeDescription(choice, next) {
@@ -430,7 +432,10 @@ function renderReward() {
   list.replaceChildren();
   for (const choice of game.choices) {
     const button = document.createElement('button');
-    if (choice.weapon) {
+    if (choice.empty) {
+      button.disabled = true;
+      button.setAttribute('aria-label', 'Brak kolejnej dostępnej broni');
+    } else if (choice.weapon) {
       button.textContent = 'Nowa broń · ' + weapons[choice.weapon].name;
       button.disabled = game.banMode;
     } else {
@@ -441,11 +446,13 @@ function renderReward() {
       detail.textContent = upgradeDescription(choice, next);
       button.append(detail);
     }
-    button.onclick = () => chooseReward(choice);
+    if (!choice.empty) button.onclick = () => chooseReward(choice);
     list.append(button);
   }
-  const hasUpgrades = game.choices.some(choice => !choice.weapon);
-  const canReroll = upgradePool().some(entry => !game.choices.some(choice => choice.id === entry.id));
+  const weaponOffer = game.choices.some(choice => choice.weapon);
+  const hasUpgrades = game.choices.some(choice => choice.id);
+  const canReroll = !weaponOffer && upgradePool().some(entry => !game.choices.some(choice => choice.id === entry.id));
+  byId('ban').hidden = byId('reroll').hidden = weaponOffer;
   byId('ban').disabled = !game.bans || !hasUpgrades;
   byId('ban').setAttribute('aria-pressed', String(game.banMode));
   byId('ban').textContent = (game.banMode ? 'Anuluj banowanie' : 'Zbanuj ulepszenia') + ' (' + game.bans + ')';
@@ -622,7 +629,7 @@ function update(dt) {
   game.spawnIn -= dt;
   if (game.spawnIn <= 0) {
     if (game.zombies.length < 110) spawn();
-    game.spawnIn = Math.max(.21, 1.15 - game.worldTime / 100);
+    game.spawnIn = Math.max(.21, 1.15 - game.worldTime / 100) / .9;
   }
   fire(dt);
   updateBullets(dt);
