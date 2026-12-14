@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0d13">
+<title>Mathematical Zombies</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; color: #eef4fa; background: #0a0d13; --cyan: #66f5dd; --line: #324451; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+.screen { position: fixed; inset: 0; display: grid; place-items: center; padding: 18px; overflow: auto; }
+.screen.shade { background: #070b12a8; }
+.card { width: min(100%, 440px); background: #101721f5; border: 1px solid var(--line); border-top: 3px solid var(--cyan); border-radius: 20px; padding: clamp(20px, 5vw, 36px); box-shadow: 0 20px 70px #0009; }
+h1, h2 { margin: 0 0 24px; line-height: .96; letter-spacing: -.045em; }
+h1 { font-size: clamp(36px, 8vw, 55px); }
+h1 span { color: var(--cyan); display: block; }
+h2 { font-size: 32px; }
+.stack { display: grid; gap: 10px; }
+button, select { font: inherit; color: inherit; background: #182431; border: 1px solid var(--line); border-radius: 10px; min-height: 46px; padding: 8px 14px; }
+button { cursor: pointer; touch-action: manipulation; font-weight: 650; }
+button:hover { border-color: var(--cyan); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.primary { background: var(--cyan); color: #0a1919; border-color: var(--cyan); }
+label { display: grid; gap: 5px; font-size: .9rem; }
+p { line-height: 1.5; color: #c1cfd9; }
+#weapon-info { margin: 0 0 8px; min-height: 3em; font-size: .9rem; }
+.hud { position: fixed; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+.hud button { pointer-events: auto; }
+.readout { background: #101721ef; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; display: grid; gap: 3px; font-size: .85rem; }
+meter { width: 100%; }
+.touch { position: fixed; inset: 0; pointer-events: none; }
+#stick { pointer-events: auto; touch-action: none; position: absolute; bottom: max(20px, env(safe-area-inset-bottom)); left: max(18px, env(safe-area-inset-left)); width: clamp(86px, 23vw, 120px); aspect-ratio: 1; border-radius: 50%; border: 1px solid #66f5dd99; background: #132d37b5; display: grid; place-items: center; }
+#knob { border-radius: 50%; width: 42%; aspect-ratio: 1; background: #78ebda; pointer-events: none; }
+.slots { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(2, 44px); gap: 5px; }
+.slots button { min-height: 42px; padding: 0; opacity: .65; }
+.slots button:last-child { grid-column: span 2; }
+#keyboard { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="arena" aria-label="Arena gry"></canvas>
+<div id="hud" class="hud" hidden>
+  <div class="readout"><strong id="health">HP 10 / 10</strong><meter id="meter" min="0" max="10" value="10" aria-label="Zdrowie"></meter><span id="score"></span></div>
+  <button id="pause-button">Pauza</button>
+</div>
+<div id="touch" class="touch" hidden>
+  <div id="stick" aria-label="Joystick ruchu"><div id="knob"></div></div>
+  <div class="slots" aria-label="Miejsca na przyszłe umiejętności">
+    <button disabled>1</button><button disabled>2</button><button disabled>3</button><button disabled>4</button><button disabled>Spacja</button>
+  </div>
+</div>
+<div id="keyboard" class="readout" hidden>WSAD · ruch &nbsp; Esc · pauza</div>
+<main id="menu" class="screen">
+  <section class="card" id="home">
+    <h1>Mathematical <span>Zombies</span></h1>
+    <div class="stack">
+      <button id="new" class="primary">Nowa gra</button>
+      <button id="options-button">Opcje</button>
+      <button id="help-button">Instrukcja</button>
+    </div>
+  </section>
+  <form class="card" id="setup" hidden>
+    <h2>Nowa gra</h2>
+    <div class="stack">
+      <label>Poziom trudności<select><option>Łatwy</option></select></label>
+      <label>Mapa<select><option>Plac</option></select></label>
+      <label>Broń<select id="weapon"><option value="revolver">Rewolwer</option><option value="smg">PM</option><option value="shotgun">Shotgun</option><option value="rifle">Karabin szturmowy</option></select></label>
+      <p id="weapon-info"></p>
+      <button class="primary">Rozpocznij</button>
+      <button class="back" type="button">Wróć</button>
+    </div>
+  </form>
+  <section class="card" id="options" hidden>
+    <h2>Opcje</h2>
+    <div class="stack"><label>Interfejs sterowania<select class="layout"><option value="auto">Automatyczny</option><option value="keyboard">Klawiatura</option><option value="touch">Mobilny</option></select></label><button class="back">Wróć</button></div>
+  </section>
+  <section class="card" id="help" hidden>
+    <h2>Instrukcja</h2>
+    <p>Poruszaj się klawiszami WSAD lub joystickiem. Broń samoczynnie celuje i strzela do najbliższego zombie w zasięgu.</p>
+    <p>Masz 10 HP. Zombie zadają obrażenia tylko z bliska. Wciśnij Esc lub wybierz Pauzę, aby zatrzymać grę albo zmienić interfejs.</p>
+    <p>Klawisze 1–4 i spacja są przeznaczone na przyszłe umiejętności.</p>
+    <button class="back">Wróć</button>
+  </section>
+</main>
+<div id="pause" class="screen shade" hidden>
+  <section class="card"><h2>Pauza</h2><div class="stack">
+    <label>Interfejs sterowania<select class="layout"><option value="auto">Automatyczny</option><option value="keyboard">Klawiatura</option><option value="touch">Mobilny</option></select></label>
+    <button id="resume" class="primary">Wznów</button><button id="leave">Menu główne</button>
+  </div></section>
+</div>
+<div id="over" class="screen shade" hidden>
+  <section class="card"><h2>Koniec gry</h2><p id="result"></p><div class="stack">
+    <button id="retry" class="primary">Zagraj ponownie</button><button id="exit">Menu główne</button>
+  </div></section>
+</div>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const canvas = byId('arena');
+const ctx = canvas.getContext('2d');
+const weapons = {
+  revolver: { damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
+  smg: { damage: 1, interval: .11, range: 330, pellets: 1, spread: 0, info: 'Strzela najszybciej, ale pojedynczy pocisk zadaje mało obrażeń.' },
+  shotgun: { damage: 2, interval: .77, range: 240, pellets: 7, spread: .62, info: 'Wystrzeliwuje siedem pocisków w stożku. Najskuteczniejszy z bliska.' },
+  rifle: { damage: 2, interval: .25, range: 470, pellets: 1, spread: 0, info: 'Łączy umiarkowane obrażenia z dobrą szybkostrzelnością i zasięgiem.' }
+};
+const size = 2400;
+const radius = 19;
+const zombieHalf = 9.5;
+const keys = new Set();
+const layouts = document.querySelectorAll('.layout');
+const coarse = matchMedia('(pointer: coarse)');
+let device = coarse.matches ? 'touch' : 'keyboard';
+let layout = 'auto';
+try {
+  const saved = localStorage.getItem('math-zombies-layout');
+  if (['auto', 'touch', 'keyboard'].includes(saved)) layout = saved;
+} catch {}
+let mode = 'menu';
+let game;
+let width, height, dpr;
+let stickPointer = null;
+let stickX = 0, stickY = 0;
+const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+
+function updateControls() {
+  const active = layout === 'auto' ? device : layout;
+  byId('touch').hidden = mode !== 'play' || active !== 'touch';
+  byId('keyboard').hidden = mode !== 'play' || active !== 'keyboard';
+  for (const select of layouts) select.value = layout;
+}
+for (const select of layouts) select.addEventListener('change', () => {
+  layout = select.value;
+  try { localStorage.setItem('math-zombies-layout', layout); } catch {}
+  updateControls();
+});
+function showPanel(panel) {
+  for (const child of byId('menu').children) child.hidden = child.id !== panel;
+  byId(panel).querySelector('button').focus();
+}
+function resetStick() {
+  stickPointer = null;
+  stickX = stickY = 0;
+  byId('knob').style.transform = '';
+}
+function setMode(next) {
+  mode = next;
+  keys.clear();
+  resetStick();
+  byId('menu').hidden = next !== 'menu';
+  byId('pause').hidden = next !== 'pause';
+  byId('over').hidden = next !== 'over';
+  byId('hud').hidden = !['play', 'pause'].includes(next);
+  byId('pause-button').disabled = next !== 'play';
+  updateControls();
+  if (next === 'pause') byId('resume').focus();
+  if (next === 'over') byId('retry').focus();
+  if (next === 'play') document.activeElement?.blur();
+}
+function menu() {
+  setMode('menu');
+  showPanel('home');
+}
+function start() {
+  game = {
+    x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, kills: 0,
+    cooldown: 0, invulnerable: 0, spawnIn: .5, zombies: [], bullets: [],
+    weapon: weapons[byId('weapon').value]
+  };
+  setMode('play');
+  updateHud();
+}
+byId('new').onclick = () => showPanel('setup');
+byId('options-button').onclick = () => showPanel('options');
+byId('help-button').onclick = () => showPanel('help');
+for (const button of document.querySelectorAll('.back')) button.onclick = menu;
+byId('weapon').onchange = () => {
+  byId('weapon-info').textContent = weapons[byId('weapon').value].info;
+};
+byId('weapon').onchange();
+byId('setup').onsubmit = event => { event.preventDefault(); start(); };
+byId('pause-button').onclick = () => setMode('pause');
+byId('resume').onclick = () => setMode('play');
+byId('leave').onclick = byId('exit').onclick = menu;
+byId('retry').onclick = start;
+
+document.addEventListener('pointerdown', event => {
+  const nextDevice = event.pointerType === 'touch' || event.pointerType === 'pen' ? 'touch' : 'keyboard';
+  if (device !== nextDevice) {
+    device = nextDevice;
+    resetStick();
+    updateControls();
+  }
+}, true);
+document.addEventListener('keydown', event => {
+  if (event.code === 'Escape' && !event.repeat && ['play', 'pause'].includes(mode)) {
+    event.preventDefault();
+    setMode(mode === 'play' ? 'pause' : 'play');
+  }
+  if (mode !== 'play' || !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) return;
+  event.preventDefault();
+  device = 'keyboard';
+  if (layout === 'auto' && stickPointer !== null) resetStick();
+  keys.add(event.code);
+  updateControls();
+});
+document.addEventListener('keyup', event => keys.delete(event.code));
+window.addEventListener('blur', () => { if (mode === 'play') setMode('pause'); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && mode === 'play') setMode('pause');
+});
+const stick = byId('stick');
+function positionStick(event) {
+  const rect = stick.getBoundingClientRect();
+  const travel = rect.width * .32;
+  const x = (event.clientX - rect.left - rect.width / 2) / travel;
+  const y = (event.clientY - rect.top - rect.height / 2) / travel;
+  const scale = Math.max(1, Math.hypot(x, y));
+  stickX = x / scale;
+  stickY = y / scale;
+  byId('knob').style.transform = 'translate(' + stickX * travel + 'px,' + stickY * travel + 'px)';
+}
+stick.onpointerdown = event => {
+  if (stickPointer !== null) return;
+  stickPointer = event.pointerId;
+  stick.setPointerCapture(event.pointerId);
+  positionStick(event);
+};
+stick.onpointermove = event => { if (event.pointerId === stickPointer) positionStick(event); };
+stick.onpointerup = stick.onpointercancel = stick.onlostpointercapture = event => {
+  if (event.pointerId === stickPointer) resetStick();
+};
+function updateHud() {
+  const health = 'HP ' + game.hp + ' / 10';
+  const score = Math.floor(game.time) + ' s · Pokonane: ' + game.kills;
+  if (byId('health').textContent !== health) byId('health').textContent = health;
+  if (byId('meter').value !== game.hp) byId('meter').value = game.hp;
+  if (byId('score').textContent !== score) byId('score').textContent = score;
+}
+function spawn() {
+  const distance = Math.min(780, Math.max(360, Math.hypot(width, height) * .53));
+  const angle = Math.random() * Math.PI * 2;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const direction = angle + attempt * Math.PI / 4;
+    const x = clamp(game.x + Math.cos(direction) * distance, zombieHalf, size - zombieHalf);
+    const y = clamp(game.y + Math.sin(direction) * distance, zombieHalf, size - zombieHalf);
+    if (Math.hypot(x - game.x, y - game.y) < distance * .85) continue;
+    game.zombies.push({ x, y, hp: 6 });
+    return;
+  }
+}
+function fire() {
+  const weapon = game.weapon;
+  game.cooldown = Math.max(0, game.cooldown);
+  let nearest;
+  let distance = weapon.range;
+  for (const zombie of game.zombies) {
+    const d = Math.hypot(zombie.x - game.x, zombie.y - game.y);
+    if (d >= distance) continue;
+    nearest = zombie;
+    distance = d;
+  }
+  if (!nearest) return;
+  game.aim = Math.atan2(nearest.y - game.y, nearest.x - game.x);
+  if (game.cooldown > 0) return;
+  game.cooldown = weapon.interval;
+  const muzzle = Math.min(30, distance);
+  for (let pellet = 0; pellet < weapon.pellets; pellet++) {
+    const offset = weapon.pellets === 1 ? 0 : (pellet / (weapon.pellets - 1) - .5) * weapon.spread;
+    const angle = game.aim + offset;
+    game.bullets.push({
+      x: game.x + Math.cos(game.aim) * muzzle, y: game.y + Math.sin(game.aim) * muzzle,
+      dx: Math.cos(angle), dy: Math.sin(angle), remaining: weapon.range - muzzle
+    });
+  }
+}
+function updateBullets(dt) {
+  for (const bullet of game.bullets) {
+    const step = Math.min(bullet.remaining, dt * 790);
+    let hit;
+    let first = Infinity;
+    for (const zombie of game.zombies) {
+      if (zombie.hp <= 0) continue;
+      const x = zombie.x - bullet.x;
+      const y = zombie.y - bullet.y;
+      const along = clamp(x * bullet.dx + y * bullet.dy, 0, step);
+      if (along >= first || Math.hypot(x - along * bullet.dx, y - along * bullet.dy) > zombieHalf + 2) continue;
+      hit = zombie;
+      first = along;
+    }
+    if (hit) {
+      hit.hp -= game.weapon.damage;
+      if (hit.hp <= 0) game.kills++;
+      bullet.remaining = 0;
+      continue;
+    }
+    bullet.x += bullet.dx * step;
+    bullet.y += bullet.dy * step;
+    bullet.remaining -= step;
+  }
+  game.zombies = game.zombies.filter(zombie => zombie.hp > 0);
+  game.bullets = game.bullets.filter(b => b.remaining > 0 && b.x > 0 && b.x < size && b.y > 0 && b.y < size);
+}
+function update(dt) {
+  game.time += dt;
+  game.cooldown -= dt;
+  game.invulnerable -= dt;
+  const x = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + stickX;
+  const y = Number(keys.has('KeyS')) - Number(keys.has('KeyW')) + stickY;
+  const scale = Math.max(1, Math.hypot(x, y));
+  game.x = clamp(game.x + x / scale * 205 * dt, radius, size - radius);
+  game.y = clamp(game.y + y / scale * 205 * dt, radius, size - radius);
+  if (x || y) game.aim = Math.atan2(y, x);
+  game.spawnIn -= dt;
+  if (game.spawnIn <= 0) {
+    if (game.zombies.length < 110) spawn();
+    game.spawnIn = Math.max(.21, 1.15 - game.time / 100);
+  }
+  fire();
+  updateBullets(dt);
+  for (const zombie of game.zombies) {
+    const dx = game.x - zombie.x;
+    const dy = game.y - zombie.y;
+    const distance = Math.hypot(dx, dy);
+    const step = Math.min(103 * dt, Math.max(0, distance - radius - zombieHalf));
+    if (step > 0) {
+      zombie.x += dx / distance * step;
+      zombie.y += dy / distance * step;
+    }
+    if (distance - step <= radius + zombieHalf + .001 && game.invulnerable <= 0) {
+      game.hp--;
+      game.invulnerable = .85;
+      if (!game.hp) break;
+    }
+  }
+  updateHud();
+  if (!game.hp) {
+    byId('result').textContent = 'Czas: ' + Math.floor(game.time) + ' s · Pokonane zombie: ' + game.kills;
+    setMode('over');
+  }
+}
+
+function resize() {
+  width = canvas.clientWidth;
+  height = canvas.clientHeight;
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+function draw() {
+  const playing = mode !== 'menu';
+  const cameraX = playing ? game.x - width / 2 : size / 2 - width / 2;
+  const cameraY = playing ? game.y - height / 2 : size / 2 - height / 2;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#080b11';
+  ctx.fillRect(0, 0, width, height);
+  ctx.translate(-cameraX, -cameraY);
+  ctx.fillStyle = '#0d141e';
+  ctx.fillRect(0, 0, size, size);
+  ctx.beginPath();
+  const left = Math.max(0, cameraX), right = Math.min(size, cameraX + width);
+  const top = Math.max(0, cameraY), bottom = Math.min(size, cameraY + height);
+  for (let x = Math.ceil(left / 60) * 60; x <= right; x += 60) {
+    ctx.moveTo(x, top); ctx.lineTo(x, bottom);
+  }
+  for (let y = Math.ceil(top / 60) * 60; y <= bottom; y += 60) {
+    ctx.moveTo(left, y); ctx.lineTo(right, y);
+  }
+  ctx.strokeStyle = '#1c303c';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.strokeStyle = '#78838d';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(-4, -4, size + 8, size + 8);
+  if (!playing) return;
+  ctx.fillStyle = '#fff';
+  for (const zombie of game.zombies) {
+    ctx.fillRect(zombie.x - zombieHalf, zombie.y - zombieHalf, zombieHalf * 2, zombieHalf * 2);
+  }
+  ctx.strokeStyle = '#66f5dd';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (const bullet of game.bullets) {
+    ctx.moveTo(bullet.x, bullet.y);
+    ctx.lineTo(bullet.x - bullet.dx * 12, bullet.y - bullet.dy * 12);
+  }
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(game.x, game.y);
+  ctx.rotate(game.aim);
+  ctx.shadowColor = '#b7c8db';
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#9ba6b2';
+  ctx.fillRect(11, -4, 20, 8);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = '#546171';
+  ctx.fill();
+  ctx.strokeStyle = game.invulnerable > .62 ? '#ff7191' : '#bdc8d3';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.restore();
+}
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = clamp((now - lastFrame) / 1000, 0, .05);
+  lastFrame = now;
+  if (mode === 'play') update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
