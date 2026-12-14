@@ -38,12 +38,26 @@ meter { width: 100%; }
 .slots button { min-height: 42px; padding: 0; opacity: .65; }
 .slots button:last-child { grid-column: span 2; }
 #keyboard { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+ .version { margin: 14px 0 0; color: #a4b4c3; font-size: .82rem; }
+ .challenge-clock { color: #a4b4c3; margin: -10px 0 10px; font-size: .85rem; }
+ .treasure-card { width: min(100%, 520px); }
+ #equation { color: var(--cyan); font-size: clamp(24px, 7vw, 38px); margin: 0 0 10px; font-weight: 750; }
+ #answer { width: 100%; min-height: 46px; border: 1px solid var(--line); border-radius: 10px; background: #0a111a; color: inherit; font: inherit; padding: 8px 12px; }
+ #feedback { min-height: 1.4em; color: #ffc1cf; font-size: .9rem; }
+ .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+ .actions button { flex: 1 1 auto; }
+ #keypad { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+ #keypad button { padding: 4px; min-height: 38px; }
+ #choices button { text-align: left; }
+ #ban[aria-pressed="true"] { border-color: #ff829c; color: #ffb1c2; }
+ #ammo { white-space: pre-line; font-size: .8rem; }
+ @media (max-height: 520px) { .treasure-card { padding: 14px; } .treasure-card h2 { margin-bottom: 10px; } }
 </style>
 </head>
 <body>
 <canvas id="arena" aria-label="Arena gry"></canvas>
 <div id="hud" class="hud" hidden>
-  <div class="readout"><strong id="health">HP 10 / 10</strong><meter id="meter" min="0" max="10" value="10" aria-label="Zdrowie"></meter><span id="score"></span></div>
+  <div class="readout"><strong id="health">HP 10 / 10</strong><meter id="meter" min="0" max="10" value="10" aria-label="Zdrowie"></meter><span id="score"></span><span id="ammo"></span></div>
   <button id="pause-button">Pauza</button>
 </div>
 <div id="touch" class="touch" hidden>
@@ -61,6 +75,7 @@ meter { width: 100%; }
       <button id="options-button">Opcje</button>
       <button id="help-button">Instrukcja</button>
     </div>
+    <p class="version"></p>
   </section>
   <form class="card" id="setup" hidden>
     <h2>Nowa gra</h2>
@@ -81,6 +96,7 @@ meter { width: 100%; }
     <h2>Instrukcja</h2>
     <p>Poruszaj się klawiszami WSAD lub joystickiem. Broń samoczynnie celuje i strzela do najbliższego zombie w zasięgu.</p>
     <p>Masz 10 HP. Zombie zadają obrażenia tylko z bliska. Wciśnij Esc lub wybierz Pauzę, aby zatrzymać grę albo zmienić interfejs.</p>
+    <p>Podnieś neonową gwiazdkę i rozwiąż działanie, aby wybrać nagrodę. Podczas pytania i wyboru nagrody arena stoi, a czas biegnie.</p>
     <p>Klawisze 1–4 i spacja są przeznaczone na przyszłe umiejętności.</p>
     <button class="back">Wróć</button>
   </section>
@@ -89,29 +105,75 @@ meter { width: 100%; }
   <section class="card"><h2>Pauza</h2><div class="stack">
     <label>Interfejs sterowania<select class="layout"><option value="auto">Automatyczny</option><option value="keyboard">Klawiatura</option><option value="touch">Mobilny</option></select></label>
     <button id="resume" class="primary">Wznów</button><button id="leave">Menu główne</button>
-  </div></section>
+  </div><p class="version"></p></section>
 </div>
 <div id="over" class="screen shade" hidden>
   <section class="card"><h2>Koniec gry</h2><p id="result"></p><div class="stack">
     <button id="retry" class="primary">Zagraj ponownie</button><button id="exit">Menu główne</button>
   </div></section>
 </div>
+<div id="question" class="screen shade" hidden>
+  <form id="question-form" class="card treasure-card">
+    <h2>Gwiazdka</h2>
+    <div class="challenge-clock"></div>
+    <p id="equation"></p>
+    <input id="answer" aria-label="Odpowiedź" aria-describedby="equation feedback" inputmode="none" autocomplete="off" readonly>
+    <div id="feedback" aria-live="polite"></div>
+    <div class="actions">
+      <button class="primary" type="submit">Zatwierdź</button>
+      <button id="abandon" type="button">Porzuć skarb</button>
+    </div>
+    <div id="keypad" aria-label="Klawiatura matematyczna"></div>
+  </form>
+</div>
+<div id="reward" class="screen shade" hidden>
+  <section class="card treasure-card">
+    <h2>Wybierz nagrodę</h2>
+    <div class="challenge-clock"></div>
+    <div id="choices" class="stack"></div>
+    <div class="actions">
+      <button id="ban" aria-pressed="false">Zbanuj ulepszenia</button>
+      <button id="reroll">Losuj jeszcze raz</button>
+      <button id="skip">Pomiń nagrodę</button>
+    </div>
+    <div id="reward-status" aria-live="polite"></div>
+  </section>
+</div>
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
+const version = '0.2.0';
+for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
-  revolver: { damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
-  smg: { damage: 1, interval: .11, range: 330, pellets: 1, spread: 0, info: 'Strzela najszybciej, ale pojedynczy pocisk zadaje mało obrażeń.' },
-  shotgun: { damage: 2, interval: .77, range: 240, pellets: 7, spread: .62, info: 'Wystrzeliwuje siedem pocisków w stożku. Najskuteczniejszy z bliska.' },
-  rifle: { damage: 2, interval: .25, range: 470, pellets: 1, spread: 0, info: 'Łączy umiarkowane obrażenia z dobrą szybkostrzelnością i zasięgiem.' }
+  revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
+  smg: { name: 'PM', capacity: 24, reload: .98, inaccuracy: .11, damage: 1, interval: .11, range: 330, pellets: 1, spread: 0, info: 'Strzela najszybciej, ale pojedynczy pocisk zadaje mało obrażeń.' },
+  shotgun: { name: 'Shotgun', capacity: 5, reload: 1.02, inaccuracy: .085, damage: 2, interval: .77, range: 240, pellets: 7, spread: .62, info: 'Wystrzeliwuje siedem pocisków w stożku. Najskuteczniejszy z bliska.' },
+  rifle: { name: 'Karabin szturmowy', capacity: 15, reload: .92, inaccuracy: .06, damage: 2, interval: .25, range: 470, pellets: 1, spread: 0, info: 'Łączy umiarkowane obrażenia z dobrą szybkostrzelnością i zasięgiem.' }
 };
+const weaponUpgrades = {
+  damage: 'Obrażenia', capacity: 'Pojemność magazynka', reload: 'Szybkość przeładowania',
+  interval: 'Szybkostrzelność', accuracy: 'Celność'
+};
+const specials = {
+  revolver: 'Przebicie',
+  smg: 'Natychmiastowe przeładowanie',
+  shotgun: 'Dodatkowe pociski',
+  rifle: 'Ogłuszenie'
+};
+const playerUpgrades = {
+  health: 'Maksymalne HP',
+  speed: 'Szybkość ruchu',
+  healing: 'Szansa na odzyskanie HP po zabiciu'
+};
+const starColors = ['#66f5dd', '#ff67ca', '#e6ff72', '#8e9bff'];
 const size = 2400;
 const radius = 19;
 const zombieHalf = 9.5;
 const keys = new Set();
 const layouts = document.querySelectorAll('.layout');
+const challengeClocks = document.querySelectorAll('.challenge-clock');
 const coarse = matchMedia('(pointer: coarse)');
 let device = coarse.matches ? 'touch' : 'keyboard';
 let layout = 'auto';
@@ -153,12 +215,16 @@ function setMode(next) {
   byId('menu').hidden = next !== 'menu';
   byId('pause').hidden = next !== 'pause';
   byId('over').hidden = next !== 'over';
-  byId('hud').hidden = !['play', 'pause'].includes(next);
+  byId('question').hidden = next !== 'question';
+  byId('reward').hidden = next !== 'reward';
+  byId('hud').hidden = next === 'menu' || next === 'over';
   byId('pause-button').disabled = next !== 'play';
   updateControls();
   if (next === 'pause') byId('resume').focus();
   if (next === 'over') byId('retry').focus();
   if (next === 'play') document.activeElement?.blur();
+  if (next === 'question') byId('answer').focus();
+  if (next === 'reward') (byId('choices').firstElementChild || byId('skip')).focus();
 }
 function menu() {
   setMode('menu');
@@ -166,9 +232,10 @@ function menu() {
 }
 function start() {
   game = {
-    x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, kills: 0,
-    cooldown: 0, invulnerable: 0, spawnIn: .5, zombies: [], bullets: [],
-    weapon: weapons[byId('weapon').value]
+    x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, worldTime: 0, kills: 0,
+    invulnerable: 0, spawnIn: .5, zombies: [], bullets: [], stars: [],
+    arsenal: [createWeapon(byId('weapon').value)], playerLevels: {},
+    weaponProgress: 0, bans: 5, rerolls: 5, banned: new Set()
   };
   setMode('play');
   updateHud();
@@ -196,6 +263,16 @@ document.addEventListener('pointerdown', event => {
   }
 }, true);
 document.addEventListener('keydown', event => {
+  if (mode === 'question' && /^([0-9+*/^=×÷−-]|Backspace|Delete)$/.test(event.key)) {
+    event.preventDefault();
+    editAnswer(({ '*': '×', '/': '÷', '-': '−', Backspace: 'Usuń', Delete: 'Usuń' })[event.key] || event.key);
+    return;
+  }
+  if (mode === 'question' && event.key === 'Enter' && document.activeElement === byId('answer')) {
+    event.preventDefault();
+    byId('question-form').requestSubmit();
+    return;
+  }
   if (event.code === 'Escape' && !event.repeat && ['play', 'pause'].includes(mode)) {
     event.preventDefault();
     setMode(mode === 'play' ? 'pause' : 'play');
@@ -233,12 +310,200 @@ stick.onpointermove = event => { if (event.pointerId === stickPointer) positionS
 stick.onpointerup = stick.onpointercancel = stick.onlostpointercapture = event => {
   if (event.pointerId === stickPointer) resetStick();
 };
+function createWeapon(id) {
+  return { id, ammo: weapons[id].capacity, cooldown: 0, reload: 0, levels: {} };
+}
+const maxHp = () => 10 + (game.playerLevels.health || 0);
+const boost = level => 1 + (level || 0) / 5;
+const magazine = weapon => Math.round(weapons[weapon.id].capacity * boost(weapon.levels.capacity));
+
+function makeQuestion() {
+  let a, b;
+  if (Math.random() < .18) {
+    a = b = 11 + Math.floor(Math.random() * 10);
+  } else {
+    a = 1 + Math.floor(Math.random() * 10);
+    b = 1 + Math.floor(Math.random() * 10);
+  }
+  const product = a * b;
+  const variants = [
+    { text: a + ' × ' + b + ' = ?', answer: product },
+    { text: a + ' × □ = ' + product, answer: b },
+    { text: '□ × ' + b + ' = ' + product, answer: a },
+    { text: product + ' ÷ ' + b + ' = ?', answer: a }
+  ];
+  return variants[Math.floor(Math.random() * variants.length)];
+}
+function collectStar() {
+  game.question = makeQuestion();
+  byId('equation').textContent = game.question.text;
+  byId('answer').value = '';
+  byId('feedback').textContent = '';
+  setMode('question');
+}
+function editAnswer(token) {
+  const field = byId('answer');
+  if (token === 'Usuń') field.value = Array.from(field.value).slice(0, -1).join('');
+  else if (field.value.length < 24) field.value += token;
+  byId('feedback').textContent = '';
+}
+for (const token of ['7','8','9','+','−','4','5','6','×','÷','1','2','3','²','³','0','√','∛','Usuń']) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = token;
+  if (token === '√') button.setAttribute('aria-label', 'Pierwiastek kwadratowy');
+  if (token === '∛') button.setAttribute('aria-label', 'Pierwiastek sześcienny');
+  button.onclick = () => editAnswer(token);
+  byId('keypad').append(button);
+}
+byId('question-form').onsubmit = event => {
+  event.preventDefault();
+  if (mode !== 'question') return;
+  const answer = byId('answer').value;
+  if (!/^\d+$/.test(answer) || Number(answer) !== game.question.answer) {
+    byId('feedback').textContent = answer ? 'Spróbuj ponownie. Wpisz wynik jako liczbę.' : 'Wpisz odpowiedź.';
+    byId('answer').focus();
+    return;
+  }
+  openReward();
+};
+byId('abandon').onclick = () => setMode('play');
+
+function upgradePool() {
+  const entries = [];
+  for (const [stat, name] of Object.entries(playerUpgrades)) {
+    entries.push({ id: 'player:' + stat, stat, name, levels: game.playerLevels, max: 10 });
+  }
+  for (const weapon of game.arsenal) {
+    const name = weapons[weapon.id].name;
+    for (const [stat, label] of Object.entries(weaponUpgrades)) {
+      entries.push({ id: weapon.id + ':' + stat, stat, name: name + ' · ' + label, levels: weapon.levels, max: 5 });
+    }
+    entries.push({ id: weapon.id + ':special', stat: 'special', name: name + ' · ' + specials[weapon.id], levels: weapon.levels, max: 3 });
+  }
+  return entries.filter(entry => !game.banned.has(entry.id) && (entry.levels[entry.stat] || 0) < entry.max);
+}
+function pick(items) {
+  return items.splice(Math.floor(Math.random() * items.length), 1)[0];
+}
+function rollUpgrades(previous = []) {
+  const pool = upgradePool();
+  const fresh = pool.filter(entry => !previous.includes(entry.id));
+  const repeats = pool.filter(entry => previous.includes(entry.id));
+  const choices = [];
+  if (game.weaponOffer) choices.push({ weapon: game.weaponOffer });
+  while (choices.length < 3 && (fresh.length || repeats.length)) {
+    choices.push(pick(fresh.length ? fresh : repeats));
+  }
+  game.choices = choices;
+  game.banMode = false;
+  renderReward();
+}
+function openReward() {
+  game.weaponOffer = null;
+  if (game.arsenal.length < Object.keys(weapons).length) {
+    game.weaponProgress++;
+    if (Math.random() < Math.min(1, game.weaponProgress / 10)) {
+      const remaining = Object.keys(weapons).filter(id => !game.arsenal.some(weapon => weapon.id === id));
+      game.weaponOffer = pick(remaining);
+      game.weaponProgress = 0;
+    }
+  }
+  rollUpgrades();
+  setMode('reward');
+}
+function upgradeDescription(choice, next) {
+  switch (choice.stat) {
+    case 'health': return '+1 maks. HP i +1 bieżącego HP';
+    case 'speed': return '+' + 5 * next + '% szybkości łącznie';
+    case 'healing': return (next / 2).toLocaleString('pl') + '% szansy na +1 HP';
+    case 'special':
+      if (choice.id.startsWith('revolver')) return 'Przebija ' + next + ' zombie';
+      if (choice.id.startsWith('shotgun')) return '+' + 4 * next + ' pocisków na salwę';
+      if (choice.id.startsWith('smg')) return 10 * next + '% szansy na natychmiastowe przeładowanie';
+      return 10 * next + '% szansy na ogłuszenie na 2 s';
+    default: return (choice.stat === 'accuracy' ? 'Rozrzut ÷ ' : 'Mnożnik × ') + boost(next).toLocaleString('pl');
+  }
+}
+function renderReward() {
+  const list = byId('choices');
+  list.replaceChildren();
+  for (const choice of game.choices) {
+    const button = document.createElement('button');
+    if (choice.weapon) {
+      button.textContent = 'Nowa broń · ' + weapons[choice.weapon].name;
+      button.disabled = game.banMode;
+    } else {
+      const next = (choice.levels[choice.stat] || 0) + 1;
+      button.textContent = (game.banMode ? 'Zbanuj: ' : '') + choice.name + ' · ' + next + '/' + choice.max;
+      const detail = document.createElement('small');
+      detail.style.display = 'block';
+      detail.textContent = upgradeDescription(choice, next);
+      button.append(detail);
+    }
+    button.onclick = () => chooseReward(choice);
+    list.append(button);
+  }
+  const hasUpgrades = game.choices.some(choice => !choice.weapon);
+  const canReroll = upgradePool().some(entry => !game.choices.some(choice => choice.id === entry.id));
+  byId('ban').disabled = !game.bans || !hasUpgrades;
+  byId('ban').setAttribute('aria-pressed', String(game.banMode));
+  byId('ban').textContent = (game.banMode ? 'Anuluj banowanie' : 'Zbanuj ulepszenia') + ' (' + game.bans + ')';
+  byId('reroll').disabled = !game.rerolls || !canReroll;
+  byId('reroll').textContent = 'Losuj jeszcze raz (' + game.rerolls + ')';
+  byId('reward-status').textContent = game.banMode ? 'Wskaż ulepszenie do zbanowania.' :
+    (game.choices.length ? '' : 'Brak dostępnych ulepszeń.');
+}
+function chooseReward(choice) {
+  if (game.banMode) {
+    if (choice.weapon || !game.bans) return;
+    game.bans--;
+    game.banned.add(choice.id);
+    game.choices = game.choices.filter(entry => entry !== choice);
+    game.banMode = false;
+    if (!game.choices.some(entry => !entry.weapon)) setMode('play');
+    else {
+      renderReward();
+      (byId('choices').firstElementChild || byId('skip')).focus();
+    }
+    return;
+  }
+  if (choice.weapon) game.arsenal.push(createWeapon(choice.weapon));
+  else {
+    choice.levels[choice.stat] = (choice.levels[choice.stat] || 0) + 1;
+    if (choice.stat === 'health') game.hp++;
+  }
+  updateHud();
+  setMode('play');
+}
+byId('ban').onclick = () => {
+  game.banMode = !game.banMode;
+  renderReward();
+  if (game.banMode) byId('choices').querySelector('button:not(:disabled)')?.focus();
+};
+byId('reroll').onclick = () => {
+  game.rerolls--;
+  rollUpgrades(game.choices.map(choice => choice.id));
+  (byId('choices').firstElementChild || byId('skip')).focus();
+};
+byId('skip').onclick = () => setMode('play');
+
 function updateHud() {
-  const health = 'HP ' + game.hp + ' / 10';
+  const health = 'HP ' + game.hp + ' / ' + maxHp();
+  byId('meter').max = maxHp();
   const score = Math.floor(game.time) + ' s · Pokonane: ' + game.kills;
   if (byId('health').textContent !== health) byId('health').textContent = health;
   if (byId('meter').value !== game.hp) byId('meter').value = game.hp;
   if (byId('score').textContent !== score) byId('score').textContent = score;
+  if (mode === 'question' || mode === 'reward') {
+    const clock = 'Czas gry · ' + Math.floor(game.time) + ' s';
+    for (const label of challengeClocks) {
+      if (label.textContent !== clock) label.textContent = clock;
+    }
+  }
+  const ammo = game.arsenal.map(weapon => weapons[weapon.id].name + ' · ' +
+    (weapon.reload > 0 ? 'Przeładowanie' : weapon.ammo + '/' + magazine(weapon))).join('\n');
+  if (byId('ammo').textContent !== ammo) byId('ammo').textContent = ammo;
 }
 function spawn() {
   const distance = Math.min(780, Math.max(360, Math.hypot(width, height) * .53));
@@ -248,54 +513,88 @@ function spawn() {
     const x = clamp(game.x + Math.cos(direction) * distance, zombieHalf, size - zombieHalf);
     const y = clamp(game.y + Math.sin(direction) * distance, zombieHalf, size - zombieHalf);
     if (Math.hypot(x - game.x, y - game.y) < distance * .85) continue;
-    game.zombies.push({ x, y, hp: 6 });
+    game.zombies.push({ x, y, hp: 6, stun: 0 });
     return;
   }
 }
-function fire() {
-  const weapon = game.weapon;
-  game.cooldown = Math.max(0, game.cooldown);
+function fire(dt) {
   let nearest;
-  let distance = weapon.range;
+  let distance = Infinity;
   for (const zombie of game.zombies) {
     const d = Math.hypot(zombie.x - game.x, zombie.y - game.y);
     if (d >= distance) continue;
     nearest = zombie;
     distance = d;
   }
-  if (!nearest) return;
-  game.aim = Math.atan2(nearest.y - game.y, nearest.x - game.x);
-  if (game.cooldown > 0) return;
-  game.cooldown = weapon.interval;
-  const muzzle = Math.min(30, distance);
-  for (let pellet = 0; pellet < weapon.pellets; pellet++) {
-    const offset = weapon.pellets === 1 ? 0 : (pellet / (weapon.pellets - 1) - .5) * weapon.spread;
-    const angle = game.aim + offset;
-    game.bullets.push({
-      x: game.x + Math.cos(game.aim) * muzzle, y: game.y + Math.sin(game.aim) * muzzle,
-      dx: Math.cos(angle), dy: Math.sin(angle), remaining: weapon.range - muzzle
-    });
+  if (nearest) game.aim = Math.atan2(nearest.y - game.y, nearest.x - game.x);
+  for (const weapon of game.arsenal) {
+    const base = weapons[weapon.id];
+    const level = weapon.levels;
+    const special = level.special || 0;
+    weapon.cooldown -= dt;
+    if (weapon.reload > 0) {
+      weapon.reload -= dt;
+      if (weapon.reload > 0) continue;
+      weapon.ammo = magazine(weapon);
+    }
+    if (!nearest || distance >= base.range || weapon.cooldown > 0) continue;
+    weapon.ammo--;
+    weapon.cooldown = base.interval / boost(level.interval);
+    const muzzle = Math.min(30, distance);
+    const pellets = base.pellets + (weapon.id === 'shotgun' ? 4 * special : 0);
+    for (let pellet = 0; pellet < pellets; pellet++) {
+      const offset = pellets === 1 ? 0 : (pellet / (pellets - 1) - .5) * base.spread;
+      const aimError = (Math.random() - .5) * 2 * base.inaccuracy / boost(level.accuracy);
+      const angle = game.aim + offset + aimError;
+      game.bullets.push({
+        x: game.x + Math.cos(game.aim) * muzzle, y: game.y + Math.sin(game.aim) * muzzle,
+        dx: Math.cos(angle), dy: Math.sin(angle), remaining: base.range - muzzle,
+        damage: base.damage * boost(level.damage),
+        pierce: weapon.id === 'revolver' ? special : 0,
+        stun: weapon.id === 'rifle' ? special / 10 : 0,
+        hits: []
+      });
+    }
+    if (!weapon.ammo) {
+      if (weapon.id === 'smg' && special && Math.random() < special / 10) weapon.ammo = magazine(weapon);
+      else {
+        weapon.reload = base.reload / boost(level.reload);
+        weapon.cooldown = 0;
+      }
+    }
   }
+}
+function defeat(zombie) {
+  game.kills++;
+  if (Math.random() < .01) game.stars.push({ x: zombie.x, y: zombie.y });
+  const healing = (game.playerLevels.healing || 0) * .005;
+  if (healing && game.hp < maxHp() && Math.random() < healing) game.hp++;
 }
 function updateBullets(dt) {
   for (const bullet of game.bullets) {
     const step = Math.min(bullet.remaining, dt * 790);
-    let hit;
-    let first = Infinity;
-    for (const zombie of game.zombies) {
-      if (zombie.hp <= 0) continue;
-      const x = zombie.x - bullet.x;
-      const y = zombie.y - bullet.y;
-      const along = clamp(x * bullet.dx + y * bullet.dy, 0, step);
-      if (along >= first || Math.hypot(x - along * bullet.dx, y - along * bullet.dy) > zombieHalf + 2) continue;
-      hit = zombie;
-      first = along;
-    }
-    if (hit) {
-      hit.hp -= game.weapon.damage;
-      if (hit.hp <= 0) game.kills++;
-      bullet.remaining = 0;
-      continue;
+    for (;;) {
+      let hit;
+      let first = Infinity;
+      for (const zombie of game.zombies) {
+        if (zombie.hp <= 0 || bullet.hits.includes(zombie)) continue;
+        const x = zombie.x - bullet.x;
+        const y = zombie.y - bullet.y;
+        const along = clamp(x * bullet.dx + y * bullet.dy, 0, step);
+        if (along >= first || Math.hypot(x - along * bullet.dx, y - along * bullet.dy) > zombieHalf + 2) continue;
+        hit = zombie;
+        first = along;
+      }
+      if (!hit) break;
+      hit.hp -= bullet.damage;
+      if (hit.hp <= 0) defeat(hit);
+      else if (bullet.stun && Math.random() < bullet.stun) hit.stun = 2;
+      if (!bullet.pierce) {
+        bullet.remaining = 0;
+        break;
+      }
+      bullet.pierce--;
+      bullet.hits.push(hit);
     }
     bullet.x += bullet.dx * step;
     bullet.y += bullet.dy * step;
@@ -305,23 +604,33 @@ function updateBullets(dt) {
   game.bullets = game.bullets.filter(b => b.remaining > 0 && b.x > 0 && b.x < size && b.y > 0 && b.y < size);
 }
 function update(dt) {
-  game.time += dt;
-  game.cooldown -= dt;
+  game.worldTime += dt;
   game.invulnerable -= dt;
   const x = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + stickX;
   const y = Number(keys.has('KeyS')) - Number(keys.has('KeyW')) + stickY;
   const scale = Math.max(1, Math.hypot(x, y));
-  game.x = clamp(game.x + x / scale * 205 * dt, radius, size - radius);
-  game.y = clamp(game.y + y / scale * 205 * dt, radius, size - radius);
+  const speed = 205 * (1 + (game.playerLevels.speed || 0) * .05);
+  game.x = clamp(game.x + x / scale * speed * dt, radius, size - radius);
+  game.y = clamp(game.y + y / scale * speed * dt, radius, size - radius);
+  const star = game.stars.findIndex(item => Math.hypot(item.x - game.x, item.y - game.y) <= radius + 12);
+  if (star !== -1) {
+    game.stars.splice(star, 1);
+    collectStar();
+    return;
+  }
   if (x || y) game.aim = Math.atan2(y, x);
   game.spawnIn -= dt;
   if (game.spawnIn <= 0) {
     if (game.zombies.length < 110) spawn();
-    game.spawnIn = Math.max(.21, 1.15 - game.time / 100);
+    game.spawnIn = Math.max(.21, 1.15 - game.worldTime / 100);
   }
-  fire();
+  fire(dt);
   updateBullets(dt);
   for (const zombie of game.zombies) {
+    if (zombie.stun > 0) {
+      zombie.stun -= dt;
+      continue;
+    }
     const dx = game.x - zombie.x;
     const dy = game.y - zombie.y;
     const distance = Math.hypot(dx, dy);
@@ -378,8 +687,27 @@ function draw() {
   ctx.lineWidth = 8;
   ctx.strokeRect(-4, -4, size + 8, size + 8);
   if (!playing) return;
-  ctx.fillStyle = '#fff';
+  ctx.save();
+  ctx.strokeStyle = starColors[Math.floor(game.worldTime / .5) % starColors.length];
+  ctx.shadowColor = ctx.strokeStyle;
+  ctx.shadowBlur = 12;
+  ctx.lineWidth = 2.5;
+  for (const star of game.stars) {
+    ctx.beginPath();
+    for (let point = 0; point < 10; point++) {
+      const angle = point * Math.PI / 5 - Math.PI / 2;
+      const length = point % 2 ? 6 : 14;
+      const x = star.x + Math.cos(angle) * length;
+      const y = star.y + Math.sin(angle) * length;
+      if (point) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.restore();
   for (const zombie of game.zombies) {
+    ctx.fillStyle = zombie.stun > 0 ? '#b1a6ff' : '#fff';
     ctx.fillRect(zombie.x - zombieHalf, zombie.y - zombieHalf, zombieHalf * 2, zombieHalf * 2);
   }
   ctx.strokeStyle = '#66f5dd';
@@ -408,9 +736,13 @@ function draw() {
 }
 let lastFrame = performance.now();
 function frame(now) {
-  const dt = clamp((now - lastFrame) / 1000, 0, .05);
+  const elapsed = Math.max(0, (now - lastFrame) / 1000);
   lastFrame = now;
-  if (mode === 'play') update(dt);
+  if (mode === 'play' || mode === 'question' || mode === 'reward') {
+    game.time += elapsed;
+    if (mode === 'play') update(Math.min(elapsed, .05));
+    else updateHud();
+  }
   draw();
   requestAnimationFrame(frame);
 }
