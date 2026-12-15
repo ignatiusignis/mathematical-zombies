@@ -52,13 +52,25 @@ meter { width: 100%; }
  #ban[aria-pressed="true"] { border-color: #ff829c; color: #ffb1c2; }
  #ammo { white-space: pre-line; font-size: .8rem; }
  @media (max-height: 520px) { .treasure-card { padding: 14px; } .treasure-card h2 { margin-bottom: 10px; } }
+ #destroy-hole:not(:disabled) { background: var(--cyan); color: #0a1919; border-color: var(--cyan); }
+ #hole-grid { width: 100%; margin-bottom: 10px; text-align: center; table-layout: fixed; border-spacing: 3px; }
+ #hole-grid th { font-size: clamp(.62rem, 2.8vw, .9rem); }
+ #hole-grid th:first-child { width: 22%; }
+ #hole-grid td { height: 27px; border: 1px solid var(--line); border-radius: 4px; }
+ #hole-grid .target-cell { color: #fff; background: #606872; font-size: 1.15rem; }
+ #hole-grid .aim-cell { outline: 2px solid #ff829c; }
+ #hole-grid .aim-cell.target-cell { outline-color: var(--cyan); }
+ #hole-grid + #equation { overflow-wrap: anywhere; }
+ #question:has(#hole-grid:not([hidden])) #equation { font-size: 1.1rem; }
+ #question:has(#hole-grid:not([hidden])) .challenge-clock { display: none; }
+ #question .treasure-card { margin-block: auto; }
 </style>
 </head>
 <body>
 <canvas id="arena" aria-label="Arena gry"></canvas>
 <div id="hud" class="hud" hidden>
   <div class="readout"><strong id="health">HP 10 / 10</strong><meter id="meter" min="0" max="10" value="10" aria-label="Zdrowie"></meter><span id="score"></span><span id="xp"></span><span id="ammo"></span></div>
-  <button id="pause-button">Pauza</button>
+  <div class="stack"><button id="pause-button">Pauza</button><button id="destroy-hole" disabled hidden>E · Zniszcz dziurę</button></div>
 </div>
 <div id="touch" class="touch" hidden>
   <div id="stick" aria-label="Joystick ruchu"><div id="knob"></div></div>
@@ -96,6 +108,7 @@ meter { width: 100%; }
     <h2>Instrukcja</h2>
     <p>Poruszaj się klawiszami WSAD lub joystickiem. Broń samoczynnie celuje i strzela do najbliższego zombie w zasięgu.</p>
     <p>Masz 10 HP. Zombie zadają obrażenia tylko z bliska. Wciśnij Esc lub wybierz Pauzę, aby zatrzymać grę albo zmienić interfejs.</p>
+    <p>Podejdź do dziury i wybierz E · Zniszcz dziurę. Rozwiąż działanie z kolumny, a potem z wiersza oznaczonego pola.</p>
     <p>Zbieraj zielone punkty EXP po pokonanych zombie. Każdy awans tworzy neonową gwiazdkę. Wejdź w nią i odpowiedz na trzy pytania. Każda poprawna odpowiedź odblokowuje odpowiadające jej pole nagrody. Podczas pytania i wyboru nagrody arena stoi, a czas biegnie.</p>
     <p>Klawisze 1–4 i spacja są przeznaczone na przyszłe umiejętności.</p>
     <button class="back">Wróć</button>
@@ -116,6 +129,7 @@ meter { width: 100%; }
   <form id="question-form" class="card treasure-card">
     <h2 id="question-title">Gwiazdka</h2>
     <div class="challenge-clock"></div>
+    <table id="hole-grid" aria-label="Siatka celowania" hidden></table>
     <p id="equation"></p>
     <input id="answer" aria-label="Odpowiedź" aria-describedby="equation feedback" inputmode="none" autocomplete="off" readonly>
     <div id="feedback" aria-live="polite"></div>
@@ -144,7 +158,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.5.0';
+const version = '0.6.0';
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -174,7 +188,8 @@ const radius = 19;
 const zombieHalf = 9.5;
 const zombieSpeed = 51.5;
 const zombieLimit = 110;
-const holeLimit = 3;
+const minimumHoles = 3;
+const holeLimit = 5;
 const holeLifetime = 30;
 const zombieSpacing = zombieHalf * 2 + .75;
 const starReach = radius + 12;
@@ -223,7 +238,10 @@ function setMode(next) {
   byId('menu').hidden = next !== 'menu';
   byId('pause').hidden = next !== 'pause';
   byId('over').hidden = next !== 'over';
-  byId('question').hidden = next !== 'question';
+  byId('question').hidden = !['question', 'hole'].includes(next);
+  byId('hole-grid').hidden = next !== 'hole';
+  byId('destroy-hole').hidden = next !== 'play';
+  if (next === 'play') updateHoleButton();
   byId('reward').hidden = next !== 'reward';
   byId('hud').hidden = next === 'menu' || next === 'over';
   byId('pause-button').disabled = next !== 'play';
@@ -231,7 +249,7 @@ function setMode(next) {
   if (next === 'pause') byId('resume').focus();
   if (next === 'over') byId('retry').focus();
   if (next === 'play') document.activeElement?.blur();
-  if (next === 'question') byId('answer').focus();
+  if (next === 'question' || next === 'hole') byId('answer').focus();
   if (next === 'reward') (byId('choices').querySelector('button:not(:disabled)') || byId('skip')).focus();
 }
 function menu() {
@@ -241,11 +259,12 @@ function menu() {
 function start() {
   game = {
     x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, worldTime: 0, kills: 0,
-    invulnerable: 0, spawnIn: .5 / .9, zombies: [], holes: [], bullets: [], stars: [], xpDrops: [],
+    invulnerable: 0, spawnIn: .5 / .9, zombies: [], holes: [], nextHoleRoll: holeLifetime, bullets: [], stars: [], xpDrops: [],
     xp: 0, xpNeeded: 10, level: 1,
     arsenal: [createWeapon(byId('weapon').value)], playerLevels: {},
     weaponProgress: 0, bans: 5, rerolls: 5, banned: new Set()
   };
+  maintainHoles();
   setMode('play');
   updateHud();
 }
@@ -272,12 +291,12 @@ document.addEventListener('pointerdown', event => {
   }
 }, true);
 document.addEventListener('keydown', event => {
-  if (mode === 'question' && /^([0-9+*/^=×÷−-]|Backspace|Delete)$/.test(event.key)) {
+  if ((mode === 'question' || mode === 'hole') && /^([0-9+*/^=×÷−-]|Backspace|Delete)$/.test(event.key)) {
     event.preventDefault();
     editAnswer(({ '*': '×', '/': '÷', '-': '−', Backspace: 'Usuń', Delete: 'Usuń' })[event.key] || event.key);
     return;
   }
-  if (mode === 'question' && event.key === 'Enter' && document.activeElement === byId('answer')) {
+  if ((mode === 'question' || mode === 'hole') && event.key === 'Enter' && document.activeElement === byId('answer')) {
     event.preventDefault();
     byId('question-form').requestSubmit();
     return;
@@ -285,6 +304,11 @@ document.addEventListener('keydown', event => {
   if (event.code === 'Escape' && !event.repeat && ['play', 'pause'].includes(mode)) {
     event.preventDefault();
     setMode(mode === 'play' ? 'pause' : 'play');
+  }
+  if (event.code === 'KeyE' && mode === 'play' && !event.repeat) {
+    event.preventDefault();
+    startHoleChallenge();
+    return;
   }
   if (mode !== 'play' || !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) return;
   event.preventDefault();
@@ -380,8 +404,12 @@ for (const token of ['7','8','9','+','−','4','5','6','×','÷','1','2','3','²
 }
 byId('question-form').onsubmit = event => {
   event.preventDefault();
-  if (mode !== 'question') return;
   const answer = byId('answer').value;
+  if (mode === 'hole') {
+    submitAim(answer);
+    return;
+  }
+  if (mode !== 'question') return;
   if (!answer) {
     byId('feedback').textContent = 'Wpisz odpowiedź.';
     byId('answer').focus();
@@ -393,7 +421,129 @@ byId('question-form').onsubmit = event => {
   else showQuestion(correct ? 'Poprzednia odpowiedź poprawna.' : 'Poprzednia odpowiedź błędna.');
 
 };
-byId('abandon').onclick = () => setMode('play');
+byId('abandon').onclick = () => {
+  game.holeChallenge = null;
+  setMode('play');
+};
+function nearestHole() {
+  let nearest;
+  let range = weapons.shotgun.range;
+  for (const hole of game.holes) {
+    const distance = Math.hypot(game.x - hole.x, game.y - hole.y);
+    if (distance > range) continue;
+    nearest = hole;
+    range = distance;
+  }
+  return nearest;
+}
+function updateHoleButton() {
+  byId('destroy-hole').disabled = !nearestHole();
+}
+function startHoleChallenge() {
+  if (mode !== 'play') return;
+  const hole = nearestHole();
+  if (!hole) return;
+  const options = questions.table.concat(questions.squares);
+  const coordinates = [];
+  let available = options;
+  for (let index = 0; index < 8; index++) {
+    const question = pick(available);
+    coordinates.push(question);
+    available = available.filter(item => item.answer !== question.answer);
+  }
+  game.holeChallenge = {
+    hole, columns: coordinates.slice(0, 4), rows: coordinates.slice(4),
+    targetColumn: Math.floor(Math.random() * 4), targetRow: Math.floor(Math.random() * 4),
+    column: null, row: null, attempts: 0, finished: false
+  };
+  byId('question-title').textContent = 'Zniszcz dziurę';
+  byId('feedback').textContent = '';
+  renderHoleGrid();
+  showAimPrompt();
+  setMode('hole');
+}
+function renderHoleGrid() {
+  const challenge = game.holeChallenge;
+  const table = byId('hole-grid');
+  table.replaceChildren();
+  const header = table.createTHead().insertRow();
+  header.append(document.createElement('th'));
+  for (const column of challenge.columns) {
+    const label = document.createElement('th');
+    label.scope = 'col';
+    label.textContent = column.text;
+    header.append(label);
+  }
+  const body = table.createTBody();
+  for (const [rowIndex, question] of challenge.rows.entries()) {
+    const row = body.insertRow();
+    const label = document.createElement('th');
+    label.scope = 'row';
+    label.textContent = question.text;
+    row.append(label);
+    for (let column = 0; column < 4; column++) {
+      const cell = row.insertCell();
+      if (column === challenge.targetColumn && rowIndex === challenge.targetRow) {
+        cell.classList.add('target-cell');
+        cell.textContent = '✶';
+        cell.setAttribute('aria-label', 'Dziura');
+      }
+      if (column === challenge.column && rowIndex === challenge.row) cell.classList.add('aim-cell');
+    }
+  }
+}
+function showAimPrompt() {
+  const challenge = game.holeChallenge;
+  byId('equation').textContent = 'Próba ' + (challenge.attempts + 1) + '/3 · Podaj wynik dla ' +
+    (challenge.column === null ? 'kolumny (poziomo)' : 'wiersza (pionowo)');
+  byId('answer').value = '';
+  byId('answer').focus();
+}
+function aimCoordinate(answer, axis, target) {
+  const index = /^\d+$/.test(answer) ? axis.findIndex(question => question.answer === Number(answer)) : -1;
+  if (index >= 0) return index;
+  const miss = Math.floor(Math.random() * 3);
+  return miss < target ? miss : miss + 1;
+}
+function submitAim(answer) {
+  const challenge = game.holeChallenge;
+  if (challenge.finished) return;
+  if (!answer) {
+    byId('feedback').textContent = 'Wpisz odpowiedź.';
+    byId('answer').focus();
+    return;
+  }
+  if (challenge.column === null) {
+    challenge.column = aimCoordinate(answer, challenge.columns, challenge.targetColumn);
+    byId('feedback').textContent = '';
+    showAimPrompt();
+    return;
+  }
+  challenge.row = aimCoordinate(answer, challenge.rows, challenge.targetRow);
+  challenge.attempts++;
+  renderHoleGrid();
+  const hit = challenge.column === challenge.targetColumn && challenge.row === challenge.targetRow;
+  if (hit) {
+    game.holes = game.holes.filter(hole => hole !== challenge.hole);
+    maintainHoles();
+  }
+  if (hit || challenge.attempts === 3) {
+    challenge.finished = true;
+    byId('equation').textContent = hit ? 'Trafienie! Dziura zamknięta.' : 'Pudło. Koniec prób.';
+    byId('feedback').textContent = '';
+    setTimeout(() => {
+      if (mode === 'hole' && game.holeChallenge === challenge) {
+        game.holeChallenge = null;
+        setMode('play');
+      }
+    }, 1100);
+    return;
+  }
+  challenge.column = challenge.row = null;
+  byId('feedback').textContent = 'Pudło. Spróbuj ponownie.';
+  showAimPrompt();
+}
+byId('destroy-hole').onclick = startHoleChallenge;
 
 function upgradePool() {
   const entries = [];
@@ -576,8 +726,22 @@ function openHole() {
   });
   game.holes.push({ ...best, vertices, expires: game.worldTime + holeLifetime, lastSpawn: -Infinity });
 }
+function maintainHoles() {
+  let desired = minimumHoles;
+  if (game.worldTime >= game.nextHoleRoll) {
+    const count = game.holes.length;
+    const chance = count === minimumHoles ? .5 : count === minimumHoles + 1 ? .25 : 0;
+    if (chance && Math.random() < chance) desired = Math.min(holeLimit, count + 1);
+    game.nextHoleRoll += holeLifetime;
+  }
+  game.holes = game.holes.filter(hole => hole.expires > game.worldTime);
+  while (game.holes.length < desired) {
+    const count = game.holes.length;
+    openHole();
+    if (game.holes.length === count) break;
+  }
+}
 function spawnFromHole() {
-  if (game.holes.length < holeLimit) openHole();
   let selected;
   let bestScore = Infinity;
   for (const hole of game.holes) {
@@ -750,7 +914,8 @@ function update(dt) {
     return;
   }
   if (x || y) game.aim = Math.atan2(y, x);
-  game.holes = game.holes.filter(hole => hole.expires > game.worldTime);
+  maintainHoles();
+  updateHoleButton();
   game.spawnIn -= dt;
   if (game.spawnIn <= 0) {
     if (game.zombies.length < zombieLimit) spawnFromHole();
