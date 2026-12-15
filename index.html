@@ -144,7 +144,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.4.0';
+const version = '0.5.0';
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -173,6 +173,9 @@ const size = 2400;
 const radius = 19;
 const zombieHalf = 9.5;
 const zombieSpeed = 51.5;
+const zombieLimit = 110;
+const holeLimit = 3;
+const holeLifetime = 30;
 const zombieSpacing = zombieHalf * 2 + .75;
 const starReach = radius + 12;
 const xpRangeLevels = 5;
@@ -238,7 +241,7 @@ function menu() {
 function start() {
   game = {
     x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, worldTime: 0, kills: 0,
-    invulnerable: 0, spawnIn: .5 / .9, zombies: [], bullets: [], stars: [], xpDrops: [],
+    invulnerable: 0, spawnIn: .5 / .9, zombies: [], holes: [], bullets: [], stars: [], xpDrops: [],
     xp: 0, xpNeeded: 10, level: 1,
     arsenal: [createWeapon(byId('weapon').value)], playerLevels: {},
     weaponProgress: 0, bans: 5, rerolls: 5, banned: new Set()
@@ -412,11 +415,18 @@ function pick(items) {
 }
 function rollUpgrades(previous = []) {
   const pool = upgradePool();
-  const fresh = pool.filter(entry => !previous.includes(entry.id));
-  const repeats = pool.filter(entry => previous.includes(entry.id));
+  const started = pool.filter(entry => entry.levels[entry.stat] > 0);
+  const untouched = pool.filter(entry => !entry.levels[entry.stat]);
   const choices = [];
-  while (choices.length < 3 && (fresh.length || repeats.length)) {
-    choices.push(pick(fresh.length ? fresh : repeats));
+  while (choices.length < 3 && (started.length || untouched.length)) {
+    const preferStarted = Math.random() < .4;
+    const preferred = preferStarted ? started : untouched;
+    const fallback = preferStarted ? untouched : started;
+    const group = preferred.length ? preferred : fallback;
+    const fresh = group.filter(entry => !previous.includes(entry.id));
+    const choice = pick(fresh.length ? fresh : group);
+    if (fresh.length) group.splice(group.indexOf(choice), 1);
+    choices.push(choice);
   }
   game.choices = Array.from({ length: 3 }, (_, index) => choices[index] || null);
 }
@@ -538,19 +548,51 @@ function updateHud() {
     (weapon.reload > 0 ? 'Przeładowanie' : weapon.ammo + '/' + magazine(weapon))).join('\n');
   if (byId('ammo').textContent !== ammo) byId('ammo').textContent = ammo;
 }
-function spawn() {
-  const distance = Math.min(780, Math.max(360, Math.hypot(width, height) * .53));
-  const angle = Math.random() * Math.PI * 2;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const direction = angle + attempt * Math.PI / 4;
-    const x = clamp(game.x + Math.cos(direction) * distance, zombieHalf, size - zombieHalf);
-    const y = clamp(game.y + Math.sin(direction) * distance, zombieHalf, size - zombieHalf);
-    if (Math.hypot(x - game.x, y - game.y) < distance * .85) continue;
-    if (game.zombies.some(zombie => Math.abs(zombie.x - x) < zombieSpacing &&
-      Math.abs(zombie.y - y) < zombieSpacing)) continue;
-    game.zombies.push({ x, y, hp: 6, stun: 0 });
-    return;
+function viewEdgeDistance(x, y) {
+  return Math.max(Math.abs(x - game.x) - width / 2, Math.abs(y - game.y) - height / 2);
+}
+function openHole() {
+  const offset = Math.random() * Math.PI * 2;
+  let best;
+  let bestScore = Infinity;
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const angle = offset + attempt * Math.PI / 8;
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const distance = Math.min((width / 2 + 55) / Math.abs(dx), (height / 2 + 55) / Math.abs(dy));
+    const x = clamp(game.x + dx * distance, radius, size - radius);
+    const y = clamp(game.y + dy * distance, radius, size - radius);
+    if (Math.hypot(x - game.x, y - game.y) < radius * 4) continue;
+    if (game.holes.some(hole => Math.hypot(x - hole.x, y - hole.y) < radius * 4)) continue;
+    const score = Math.abs(viewEdgeDistance(x, y) - 55);
+    if (score >= bestScore) continue;
+    best = { x, y };
+    bestScore = score;
   }
+  if (!best) return;
+  const vertices = Array.from({ length: 10 }, (_, index) => {
+    const angle = offset + index * Math.PI / 5 + (Math.random() - .5) * .18;
+    const length = radius * ((index % 2 ? .54 : .88) + Math.random() * .12);
+    return { x: best.x + Math.cos(angle) * length, y: best.y + Math.sin(angle) * length };
+  });
+  game.holes.push({ ...best, vertices, expires: game.worldTime + holeLifetime, lastSpawn: -Infinity });
+}
+function spawnFromHole() {
+  if (game.holes.length < holeLimit) openHole();
+  let selected;
+  let bestScore = Infinity;
+  for (const hole of game.holes) {
+    if (game.zombies.some(zombie => Math.abs(zombie.x - hole.x) < zombieSpacing &&
+      Math.abs(zombie.y - hole.y) < zombieSpacing)) continue;
+    const recent = Math.max(0, 3 - (game.worldTime - hole.lastSpawn));
+    const score = Math.abs(viewEdgeDistance(hole.x, hole.y) - 55) + recent * 25;
+    if (score < bestScore) {
+      selected = hole;
+      bestScore = score;
+    }
+  }
+  if (!selected) return;
+  selected.lastSpawn = game.worldTime;
+  game.zombies.push({ x: selected.x, y: selected.y, hp: 6, stun: 0 });
 }
 function fire(dt) {
   let nearest;
@@ -708,9 +750,10 @@ function update(dt) {
     return;
   }
   if (x || y) game.aim = Math.atan2(y, x);
+  game.holes = game.holes.filter(hole => hole.expires > game.worldTime);
   game.spawnIn -= dt;
   if (game.spawnIn <= 0) {
-    if (game.zombies.length < 110) spawn();
+    if (game.zombies.length < zombieLimit) spawnFromHole();
     game.spawnIn = Math.max(.21, 1.15 - game.worldTime / 100) / .9;
   }
   fire(dt);
@@ -777,6 +820,17 @@ function draw() {
   ctx.lineWidth = 8;
   ctx.strokeRect(-4, -4, size + 8, size + 8);
   if (!playing) return;
+  ctx.fillStyle = '#606872';
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  for (const hole of game.holes) {
+    ctx.beginPath();
+    ctx.moveTo(hole.vertices[0].x, hole.vertices[0].y);
+    for (const vertex of hole.vertices.slice(1)) ctx.lineTo(vertex.x, vertex.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.fillStyle = '#77eaa5';
   ctx.beginPath();
   for (const drop of game.xpDrops) {
