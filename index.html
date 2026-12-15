@@ -172,7 +172,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.7.2';
+const version = '0.7.3';
 const zombieXp = 10; // Temporary playtest value.
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
@@ -195,7 +195,7 @@ const specialAmmo = {
   revolver: ['Pociski wybuchowe', 'Wybuch przy każdym trafieniu · 50% obrażeń w promieniu 100 px'],
   rifle: ['Pociski zapalające', '50% szans na podpalenie · rozrzut ×2'],
   smg: ['Amunicja obalająca', 'Spowolnienie o połowę · 25% szans na odepchnięcie'],
-  shotgun: ['Amunicja rozrywająca', 'Zabity zombie wyrzuca śrut na 120 px · 25% obrażeń śruciny']
+  shotgun: ['Amunicja rozrywająca', 'Zabity zombie wyrzuca śrut na 70 px · 25% obrażeń śruciny']
 };
 const playerUpgrades = {
   health: 'Maksymalne HP',
@@ -922,7 +922,7 @@ function defeat(zombie, shot) {
       const angle = Math.random() * Math.PI * 2;
       game.bullets.push({
         x: zombie.x, y: zombie.y, dx: Math.cos(angle), dy: Math.sin(angle),
-        remaining: weapons.shotgun.range / 2, damage: shot.damage / 4, pierce: 0,
+        remaining: 70, damage: shot.damage / 4, pierce: 0,
         stun: 0, hits: []
       });
     }
