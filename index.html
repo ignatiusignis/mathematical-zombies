@@ -172,7 +172,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.6.1';
+const version = '0.7.0';
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -189,6 +189,12 @@ const specials = {
   smg: 'Natychmiastowe przeładowanie',
   shotgun: 'Dodatkowe pociski',
   rifle: 'Ogłuszenie'
+};
+const specialAmmo = {
+  revolver: ['Pociski wybuchowe', 'Wybuch przy każdym trafieniu · 50% obrażeń w promieniu 100 px'],
+  rifle: ['Pociski zapalające', '50% szans na podpalenie · rozrzut ×2'],
+  smg: ['Amunicja obalająca', 'Spowolnienie o połowę · 25% szans na odepchnięcie'],
+  shotgun: ['Amunicja rozrywająca', 'Zabity zombie wyrzuca śrut wokół siebie']
 };
 const playerUpgrades = {
   health: 'Maksymalne HP',
@@ -274,7 +280,7 @@ function menu() {
 function start() {
   game = {
     x: size / 2, y: size / 2, aim: 0, hp: 10, time: 0, worldTime: 0, kills: 0,
-    invulnerable: 0, spawnIn: .5 / .9, zombies: [], holes: [], nextHoleRoll: holeLifetime, bullets: [], stars: [], xpDrops: [],
+    invulnerable: 0, spawnIn: .5 / .9, zombies: [], holes: [], nextHoleRoll: holeLifetime, bullets: [], blasts: [], stars: [], xpDrops: [],
     xp: 0, xpNeeded: 10, level: 1,
     arsenal: [createWeapon(byId('weapon').value)], playerLevels: {},
     weaponProgress: 0, bans: 5, rerolls: 5, banned: new Set()
@@ -385,6 +391,14 @@ function collectStar(reroll = false) {
   game.previousChoices = reroll ? game.choices.map(choice => choice?.id) : [];
   game.answers = [];
   game.rewardReroll = reroll;
+  game.guaranteedAmmo = null;
+  if (!reroll) {
+    const weapon = game.arsenal.find(item => item.ammoOfferPending);
+    if (weapon) {
+      weapon.ammoOfferPending = false;
+      game.guaranteedAmmo = weapon.id + ':ammo';
+    }
+  }
   game.questions = Array.from({ length: 3 }, () => {
     const pool = Math.random() < .18 ? questions.squares : questions.table;
     const available = pool.filter(question => !excluded.has(question.text));
@@ -595,6 +609,11 @@ function upgradePool() {
       entries.push({ id: weapon.id + ':' + stat, stat, name: name + ' · ' + label, levels: weapon.levels, max: 5 });
     }
     entries.push({ id: weapon.id + ':special', stat: 'special', name: name + ' · ' + specials[weapon.id], levels: weapon.levels, max: 3 });
+    if (weapon.levels.special === 3) {
+      const [label, description] = specialAmmo[weapon.id];
+      entries.push({ id: weapon.id + ':ammo', stat: 'ammo', name: name + ' · ' + label,
+        levels: weapon.levels, max: 1, description });
+    }
   }
   return entries.filter(entry => !game.banned.has(entry.id) && (entry.levels[entry.stat] || 0) < entry.max);
 }
@@ -603,10 +622,13 @@ function pick(items) {
 }
 function rollUpgrades(previous = []) {
   const pool = upgradePool();
+  const guaranteedIndex = pool.findIndex(entry => entry.id === game.guaranteedAmmo);
+  const guaranteed = guaranteedIndex >= 0 ? pool.splice(guaranteedIndex, 1)[0] : null;
   const started = pool.filter(entry => entry.levels[entry.stat] > 0);
   const untouched = pool.filter(entry => !entry.levels[entry.stat]);
   const choices = [];
-  while (choices.length < 3 && (started.length || untouched.length)) {
+  const limit = guaranteed ? 2 : 3;
+  while (choices.length < limit && (started.length || untouched.length)) {
     const preferStarted = Math.random() < .4;
     const preferred = preferStarted ? started : untouched;
     const fallback = preferStarted ? untouched : started;
@@ -616,11 +638,13 @@ function rollUpgrades(previous = []) {
     if (fresh.length) group.splice(group.indexOf(choice), 1);
     choices.push(choice);
   }
-  game.choices = Array.from({ length: 3 }, (_, index) => choices[index] || null);
+  const guaranteedSlot = Math.max(0, game.answers.indexOf(true));
+  game.choices = Array.from({ length: 3 }, (_, index) =>
+    guaranteed && index === guaranteedSlot ? guaranteed : choices.shift() || null);
 }
 function openReward() {
   const remaining = Object.keys(weapons).filter(id => !game.arsenal.some(weapon => weapon.id === id));
-  const offerWeapons = !game.rewardReroll && game.answers.some(Boolean) && remaining.length > 0 &&
+  const offerWeapons = !game.guaranteedAmmo && !game.rewardReroll && game.answers.some(Boolean) && remaining.length > 0 &&
     Math.random() < Math.min(1, ++game.weaponProgress / 10);
   game.weaponOffer = offerWeapons;
   byId('reward-title').textContent = offerWeapons ? 'Wybierz broń' : 'Wybierz nagrodę';
@@ -637,6 +661,7 @@ function openReward() {
 }
 function upgradeDescription(choice, next) {
   switch (choice.stat) {
+    case 'ammo': return choice.description;
     case 'health': return '+1 maks. HP i +1 bieżącego HP';
     case 'xpRange': return 'Promień zbierania: ' + Math.round(xpRadius(next)) + ' px na tym ekranie';
     case 'speed': return '+' + 5 * next + '% szybkości łącznie';
@@ -701,6 +726,10 @@ function chooseReward(index) {
   else {
     choice.levels[choice.stat] = (choice.levels[choice.stat] || 0) + 1;
     if (choice.stat === 'health') game.hp++;
+    if (choice.stat === 'special' && choice.levels.special === 3) {
+      const weapon = game.arsenal.find(item => item.levels === choice.levels);
+      weapon.ammoOfferPending = true;
+    }
   }
   updateHud();
   setMode('play');
@@ -821,9 +850,10 @@ function fire(dt) {
     weapon.cooldown = base.interval / boost(level.interval);
     const muzzle = Math.min(30, distance);
     const pellets = base.pellets + (weapon.id === 'shotgun' ? 4 * special : 0);
+    const ammo = level.ammo ? weapon.id : null;
     for (let pellet = 0; pellet < pellets; pellet++) {
       const offset = pellets === 1 ? 0 : (pellet / (pellets - 1) - .5) * base.spread;
-      const aimError = (Math.random() - .5) * 2 * base.inaccuracy / boost(level.accuracy);
+      const aimError = (Math.random() - .5) * 2 * base.inaccuracy * (ammo === 'rifle' ? 2 : 1) / boost(level.accuracy);
       const angle = game.aim + offset + aimError;
       game.bullets.push({
         x: game.x + Math.cos(game.aim) * muzzle, y: game.y + Math.sin(game.aim) * muzzle,
@@ -831,7 +861,7 @@ function fire(dt) {
         damage: base.damage * boost(level.damage),
         pierce: weapon.id === 'revolver' ? special : 0,
         stun: weapon.id === 'rifle' ? special / 10 : 0,
-        hits: []
+        hits: [], ammo, pellets
       });
     }
     if (!weapon.ammo) {
@@ -843,14 +873,104 @@ function fire(dt) {
     }
   }
 }
-function defeat(zombie) {
+function damageZombie(zombie, damage, shot) {
+  if (zombie.hp <= 0) return;
+  zombie.hp -= damage;
+  if (zombie.hp <= 0) defeat(zombie, shot);
+}
+
+function ignite(zombie, damagePerSecond) {
+  zombie.burn ||= [];
+  if (zombie.burn.length === 8) zombie.burn.shift();
+  zombie.burn.push({ damagePerSecond, remaining: 4 });
+}
+
+function updateBurns(dt) {
+  for (const zombie of game.zombies) {
+    if (zombie.hp <= 0 || !zombie.burn?.length) continue;
+    let damage = 0;
+    for (const stack of zombie.burn) {
+      damage += stack.damagePerSecond * Math.min(dt, stack.remaining);
+      stack.remaining -= dt;
+    }
+    damageZombie(zombie, damage);
+    zombie.burn = zombie.burn.filter(stack => stack.remaining > 0);
+  }
+  game.zombies = game.zombies.filter(zombie => zombie.hp > 0);
+}
+
+function defeat(zombie, shot) {
+  if (shot?.ammo === 'shotgun') {
+    for (let pellet = 0; pellet < shot.pellets; pellet++) {
+      const angle = Math.random() * Math.PI * 2;
+      game.bullets.push({
+        x: zombie.x, y: zombie.y, dx: Math.cos(angle), dy: Math.sin(angle),
+        remaining: weapons.shotgun.range, damage: shot.damage, pierce: 0,
+        stun: 0, hits: [], ammo: 'shotgun', pellets: shot.pellets
+      });
+    }
+  }
+  if (zombie.burn?.length && Math.random() < .5) {
+    const nearby = game.zombies.filter(other => other.hp > 0 &&
+      Math.hypot(other.x - zombie.x, other.y - zombie.y) <= 100);
+    if (nearby.length) ignite(pick(nearby), zombie.burn.at(-1).damagePerSecond);
+  }
   game.kills++;
   game.xpDrops.push({ x: zombie.x, y: zombie.y });
   const healing = (game.playerLevels.healing || 0) * .005;
   if (healing && game.hp < maxHp() && Math.random() < healing) game.hp++;
 }
+function pushZombie(zombie, axis, crossAxis, delta, pushed) {
+  if (!delta) return;
+  const sign = Math.sign(delta);
+  const origin = zombie[axis];
+  let target = clamp(origin + delta, zombieHalf, size - zombieHalf);
+  const blockers = game.zombies.filter(other => other.hp > 0 &&
+    (other[axis] - origin) * sign > 0 &&
+    Math.abs(other[crossAxis] - zombie[crossAxis]) < zombieSpacing - 1e-8 &&
+    (other[axis] - target) * sign < zombieSpacing)
+    .sort((a, b) => (a[axis] - b[axis]) * sign);
+  for (const other of blockers) {
+    const overlap = zombieSpacing - (other[axis] - target) * sign;
+    if (overlap <= 1e-8) continue;
+    pushed.add(other);
+    pushZombie(other, axis, crossAxis, overlap * sign, pushed);
+    const allowed = other[axis] - zombieSpacing * sign;
+    target = sign > 0 ? Math.min(target, Math.max(origin, allowed)) :
+      Math.max(target, Math.min(origin, allowed));
+  }
+  zombie[axis] = target;
+}
+
+function applyShot(zombie, bullet) {
+  if (bullet.ammo === 'rifle' && Math.random() < .5) ignite(zombie, bullet.damage / 4);
+  damageZombie(zombie, bullet.damage, bullet);
+  if (zombie.hp > 0 && bullet.stun && Math.random() < bullet.stun) zombie.stun = 2;
+  if (bullet.ammo === 'revolver') {
+    game.blasts.push({ x: zombie.x, y: zombie.y, remaining: .22 });
+    for (const nearby of game.zombies) {
+      if (nearby !== zombie && Math.hypot(nearby.x - zombie.x, nearby.y - zombie.y) <= 100) {
+        damageZombie(nearby, bullet.damage / 2);
+      }
+    }
+  }
+  if (bullet.ammo === 'smg' && zombie.hp > 0) {
+    zombie.slow = 2;
+    if (Math.random() < .25) {
+      const pushed = new Set();
+      pushZombie(zombie, 'x', 'y', bullet.dx * 50, pushed);
+      pushZombie(zombie, 'y', 'x', bullet.dy * 50, pushed);
+      const others = [...pushed].sort((a, b) =>
+        (a.x - b.x) * bullet.dx + (a.y - b.y) * bullet.dy);
+      for (const other of others.slice(0, 2)) damageZombie(other, bullet.damage);
+    }
+  }
+}
+
 function updateBullets(dt) {
-  for (const bullet of game.bullets) {
+  const count = game.bullets.length;
+  for (let index = 0; index < count; index++) {
+    const bullet = game.bullets[index];
     const step = Math.min(bullet.remaining, dt * 790);
     for (;;) {
       let hit;
@@ -865,9 +985,7 @@ function updateBullets(dt) {
         first = along;
       }
       if (!hit) break;
-      hit.hp -= bullet.damage;
-      if (hit.hp <= 0) defeat(hit);
-      else if (bullet.stun && Math.random() < bullet.stun) hit.stun = 2;
+      applyShot(hit, bullet);
       if (!bullet.pierce) {
         bullet.remaining = 0;
         break;
@@ -959,9 +1077,14 @@ function update(dt) {
     if (game.zombies.length < zombieLimit) spawnFromHole();
     game.spawnIn = Math.max(.21, 1.15 - game.worldTime / 100) / .9;
   }
+  for (const blast of game.blasts) blast.remaining -= dt;
+  game.blasts = game.blasts.filter(blast => blast.remaining > 0);
+  updateBurns(dt);
   fire(dt);
   updateBullets(dt);
   for (const zombie of game.zombies) {
+    const speedFactor = zombie.slow > 0 ? .5 : 1;
+    if (zombie.slow > 0) zombie.slow -= dt;
     if (zombie.stun > 0) {
       zombie.stun -= dt;
       continue;
@@ -969,7 +1092,7 @@ function update(dt) {
     const dx = game.x - zombie.x;
     const dy = game.y - zombie.y;
     const distance = Math.hypot(dx, dy);
-    const step = Math.min(zombieSpeed * dt, Math.max(0, distance - radius - zombieHalf));
+    const step = Math.min(zombieSpeed * speedFactor * dt, Math.max(0, distance - radius - zombieHalf));
     if (step > 0) {
       moveZombieOnAxis(zombie, 'x', 'y', dx / distance * step);
       moveZombieOnAxis(zombie, 'y', 'x', dy / distance * step);
@@ -1064,8 +1187,16 @@ function draw() {
     ctx.stroke();
   }
   ctx.restore();
+  for (const blast of game.blasts) {
+    ctx.beginPath();
+    ctx.arc(blast.x, blast.y, 100 * (1 - blast.remaining / .22), 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 171, 92, ' + blast.remaining / .44 + ')';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
   for (const zombie of game.zombies) {
-    ctx.fillStyle = zombie.stun > 0 ? '#514b75' : '#606872';
+    ctx.fillStyle = zombie.burn?.length ? '#a64c27' : zombie.stun > 0 ? '#514b75' :
+      zombie.slow > 0 ? '#41687a' : '#606872';
     ctx.strokeStyle = zombie.stun > 0 ? '#b1a6ff' : '#fff';
     ctx.lineWidth = 2;
     const edge = zombieHalf - ctx.lineWidth / 2;
