@@ -53,14 +53,28 @@ meter { width: 100%; }
  #ammo { white-space: pre-line; font-size: .8rem; }
  @media (max-height: 520px) { .treasure-card { padding: 14px; } .treasure-card h2 { margin-bottom: 10px; } }
  #destroy-hole:not(:disabled) { background: var(--cyan); color: #0a1919; border-color: var(--cyan); }
- #hole-grid { width: 100%; margin-bottom: 10px; text-align: center; table-layout: fixed; border-spacing: 3px; }
- #hole-grid th { font-size: clamp(.62rem, 2.8vw, .9rem); }
- #hole-grid th:first-child { width: 22%; }
- #hole-grid td { height: 27px; border: 1px solid var(--line); border-radius: 4px; }
+ #hole-grid { width: min(100%, 340px); margin: 0 auto 10px; text-align: center; table-layout: fixed; border-spacing: 4px; }
+ #hole-grid th { padding: 0; font-size: clamp(.65rem, 2.8vw, .85rem); }
+ #hole-grid th:first-child { width: clamp(72px, 22vw, 88px); }
+ #hole-grid td { padding: 0; }
+ #hole-grid .axis-label { display: grid; place-items: center; border: 1px solid var(--line); border-radius: 6px; background: #182431; color: #eef4fa; }
+ #hole-grid thead .axis-label { height: 6.1rem; }
+ #hole-grid thead .axis-label span { transform: rotate(-90deg); white-space: nowrap; }
+ #hole-grid tbody .axis-label { min-height: 2rem; padding: 3px; }
+ #hole-grid[data-axis="column"] tbody .axis-label,
+ #hole-grid[data-axis="row"] thead .axis-label,
+ #hole-grid[data-axis="shot"] .axis-label { visibility: hidden; }
+ #hole-grid .aim-square { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 4px; }
  #hole-grid .target-cell { color: #fff; background: #606872; font-size: 1.15rem; }
- #hole-grid .aim-cell { outline: 2px solid #ff829c; }
- #hole-grid .aim-cell.target-cell { outline-color: var(--cyan); }
- #hole-grid + #equation { overflow-wrap: anywhere; }
+ #hole-grid .aim-cell::before, #hole-grid .aim-cell::after { content: ''; pointer-events: none; position: absolute; z-index: 1; }
+ #hole-grid .aim-cell::before { width: 4px; height: 17px; border-radius: 5px; background: var(--cyan); box-shadow: 0 0 7px var(--cyan); animation: aim-shot .24s ease-in both; }
+ #hole-grid .aim-cell::after { width: 68%; aspect-ratio: 1; border: 2px solid #ffc68b; border-radius: 50%; animation: aim-burst .32s .22s ease-out both; }
+ @keyframes aim-shot { from { transform: translateY(64px); opacity: .8; } to { transform: translateY(0); opacity: 0; } }
+ @keyframes aim-burst { from { transform: scale(.2); opacity: 0; } 30% { opacity: .85; } to { transform: scale(1.2); opacity: 0; } }
+ @media (prefers-reduced-motion: reduce) {
+   #hole-grid .aim-cell { outline: 2px solid #ffc68b; }
+   #hole-grid .aim-cell::before, #hole-grid .aim-cell::after { display: none; }
+ }
  #question:has(#hole-grid:not([hidden])) #equation { font-size: 1.1rem; }
  #question:has(#hole-grid:not([hidden])) .challenge-clock { display: none; }
  #question .treasure-card { margin-block: auto; }
@@ -158,7 +172,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.6.0';
+const version = '0.6.1';
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -240,6 +254,7 @@ function setMode(next) {
   byId('over').hidden = next !== 'over';
   byId('question').hidden = !['question', 'hole'].includes(next);
   byId('hole-grid').hidden = next !== 'hole';
+  byId('abandon').textContent = next === 'hole' ? 'Wycofaj się' : 'Porzuć skarb';
   byId('destroy-hole').hidden = next !== 'play';
   if (next === 'play') updateHoleButton();
   byId('reward').hidden = next !== 'reward';
@@ -388,6 +403,7 @@ function showQuestion(feedback = '') {
   setMode('question');
 }
 function editAnswer(token) {
+  if (mode === 'hole' && game.holeChallenge.row !== null) return;
   const field = byId('answer');
   if (token === 'Usuń') field.value = Array.from(field.value).slice(0, -1).join('');
   else if (field.value.length < 24) field.value += token;
@@ -454,7 +470,7 @@ function startHoleChallenge() {
   game.holeChallenge = {
     hole, columns: coordinates.slice(0, 4), rows: coordinates.slice(4),
     targetColumn: Math.floor(Math.random() * 4), targetRow: Math.floor(Math.random() * 4),
-    column: null, row: null, attempts: 0, finished: false
+    column: null, row: null, attempts: 0
   };
   byId('question-title').textContent = 'Zniszcz dziurę';
   byId('feedback').textContent = '';
@@ -471,7 +487,12 @@ function renderHoleGrid() {
   for (const column of challenge.columns) {
     const label = document.createElement('th');
     label.scope = 'col';
-    label.textContent = column.text;
+    const badge = document.createElement('div');
+    badge.className = 'axis-label';
+    const caption = document.createElement('span');
+    caption.textContent = column.text;
+    badge.append(caption);
+    label.append(badge);
     header.append(label);
   }
   const body = table.createTBody();
@@ -479,21 +500,28 @@ function renderHoleGrid() {
     const row = body.insertRow();
     const label = document.createElement('th');
     label.scope = 'row';
-    label.textContent = question.text;
+    const badge = document.createElement('div');
+    badge.className = 'axis-label';
+    badge.textContent = question.text;
+    label.append(badge);
     row.append(label);
     for (let column = 0; column < 4; column++) {
       const cell = row.insertCell();
+      const square = document.createElement('div');
+      square.className = 'aim-square';
+      cell.append(square);
       if (column === challenge.targetColumn && rowIndex === challenge.targetRow) {
-        cell.classList.add('target-cell');
-        cell.textContent = '✶';
+        square.classList.add('target-cell');
+        square.textContent = '✶';
         cell.setAttribute('aria-label', 'Dziura');
       }
-      if (column === challenge.column && rowIndex === challenge.row) cell.classList.add('aim-cell');
+      if (column === challenge.column && rowIndex === challenge.row) square.classList.add('aim-cell');
     }
   }
 }
 function showAimPrompt() {
   const challenge = game.holeChallenge;
+  byId('hole-grid').dataset.axis = challenge.column === null ? 'column' : 'row';
   byId('equation').textContent = 'Próba ' + (challenge.attempts + 1) + '/3 · Podaj wynik dla ' +
     (challenge.column === null ? 'kolumny (poziomo)' : 'wiersza (pionowo)');
   byId('answer').value = '';
@@ -507,7 +535,7 @@ function aimCoordinate(answer, axis, target) {
 }
 function submitAim(answer) {
   const challenge = game.holeChallenge;
-  if (challenge.finished) return;
+  if (challenge.row !== null) return;
   if (!answer) {
     byId('feedback').textContent = 'Wpisz odpowiedź.';
     byId('answer').focus();
@@ -521,16 +549,24 @@ function submitAim(answer) {
   }
   challenge.row = aimCoordinate(answer, challenge.rows, challenge.targetRow);
   challenge.attempts++;
+  byId('answer').value = '';
+  byId('hole-grid').dataset.axis = 'shot';
+  byId('equation').textContent = 'Strzał';
+  byId('feedback').textContent = '';
   renderHoleGrid();
+  const delay = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 550;
+  setTimeout(() => {
+    if (mode === 'hole' && game.holeChallenge === challenge) resolveAim(challenge);
+  }, delay);
+}
+function resolveAim(challenge) {
   const hit = challenge.column === challenge.targetColumn && challenge.row === challenge.targetRow;
   if (hit) {
     game.holes = game.holes.filter(hole => hole !== challenge.hole);
     maintainHoles();
   }
   if (hit || challenge.attempts === 3) {
-    challenge.finished = true;
     byId('equation').textContent = hit ? 'Trafienie! Dziura zamknięta.' : 'Pudło. Koniec prób.';
-    byId('feedback').textContent = '';
     setTimeout(() => {
       if (mode === 'hole' && game.holeChallenge === challenge) {
         game.holeChallenge = null;
@@ -540,9 +576,11 @@ function submitAim(answer) {
     return;
   }
   challenge.column = challenge.row = null;
+  renderHoleGrid();
   byId('feedback').textContent = 'Pudło. Spróbuj ponownie.';
   showAimPrompt();
 }
+
 byId('destroy-hole').onclick = startHoleChallenge;
 
 function upgradePool() {
