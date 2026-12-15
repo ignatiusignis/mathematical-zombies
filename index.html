@@ -172,7 +172,8 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.7.1';
+const version = '0.7.2';
+const zombieXp = 10; // Temporary playtest value.
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -194,7 +195,7 @@ const specialAmmo = {
   revolver: ['Pociski wybuchowe', 'Wybuch przy każdym trafieniu · 50% obrażeń w promieniu 100 px'],
   rifle: ['Pociski zapalające', '50% szans na podpalenie · rozrzut ×2'],
   smg: ['Amunicja obalająca', 'Spowolnienie o połowę · 25% szans na odepchnięcie'],
-  shotgun: ['Amunicja rozrywająca', 'Zabity zombie wyrzuca śrut wokół siebie']
+  shotgun: ['Amunicja rozrywająca', 'Zabity zombie wyrzuca śrut na 120 px · 25% obrażeń śruciny']
 };
 const playerUpgrades = {
   health: 'Maksymalne HP',
@@ -921,8 +922,8 @@ function defeat(zombie, shot) {
       const angle = Math.random() * Math.PI * 2;
       game.bullets.push({
         x: zombie.x, y: zombie.y, dx: Math.cos(angle), dy: Math.sin(angle),
-        remaining: weapons.shotgun.range, damage: shot.damage, pierce: 0,
-        stun: 0, hits: [], ammo: 'shotgun', pellets: shot.pellets
+        remaining: weapons.shotgun.range / 2, damage: shot.damage / 4, pierce: 0,
+        stun: 0, hits: []
       });
     }
   }
@@ -932,7 +933,7 @@ function defeat(zombie, shot) {
     if (nearby.length) ignite(pick(nearby), zombie.burn.at(-1).damagePerSecond);
   }
   game.kills++;
-  game.xpDrops.push({ x: zombie.x, y: zombie.y });
+  game.xpDrops.push({ x: zombie.x, y: zombie.y, xp: zombieXp });
   const healing = (game.playerLevels.healing || 0) * .005;
   if (healing && game.hp < maxHp() && Math.random() < healing) game.hp++;
 }
@@ -1045,7 +1046,7 @@ function collectXp() {
   const range = xpRadius();
   game.xpDrops = game.xpDrops.filter(drop => {
     if (Math.hypot(drop.x - game.x, drop.y - game.y) > range) return true;
-    game.xp++;
+    game.xp += drop.xp ?? 1;
     return false;
   });
   while (game.xp >= game.xpNeeded) {
