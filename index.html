@@ -96,7 +96,7 @@ meter { width: 100%; }
     <h2>Instrukcja</h2>
     <p>Poruszaj się klawiszami WSAD lub joystickiem. Broń samoczynnie celuje i strzela do najbliższego zombie w zasięgu.</p>
     <p>Masz 10 HP. Zombie zadają obrażenia tylko z bliska. Wciśnij Esc lub wybierz Pauzę, aby zatrzymać grę albo zmienić interfejs.</p>
-    <p>Zbieraj zielone punkty EXP po pokonanych zombie. Każdy awans tworzy neonową gwiazdkę. Wejdź w nią i rozwiąż działanie, aby wybrać nagrodę. Podczas pytania i wyboru nagrody arena stoi, a czas biegnie.</p>
+    <p>Zbieraj zielone punkty EXP po pokonanych zombie. Każdy awans tworzy neonową gwiazdkę. Wejdź w nią i odpowiedz na trzy pytania. Każda poprawna odpowiedź odblokowuje odpowiadające jej pole nagrody. Podczas pytania i wyboru nagrody arena stoi, a czas biegnie.</p>
     <p>Klawisze 1–4 i spacja są przeznaczone na przyszłe umiejętności.</p>
     <button class="back">Wróć</button>
   </section>
@@ -114,7 +114,7 @@ meter { width: 100%; }
 </div>
 <div id="question" class="screen shade" hidden>
   <form id="question-form" class="card treasure-card">
-    <h2>Gwiazdka</h2>
+    <h2 id="question-title">Gwiazdka</h2>
     <div class="challenge-clock"></div>
     <p id="equation"></p>
     <input id="answer" aria-label="Odpowiedź" aria-describedby="equation feedback" inputmode="none" autocomplete="off" readonly>
@@ -144,7 +144,7 @@ meter { width: 100%; }
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
 const ctx = canvas.getContext('2d');
-const version = '0.3.0';
+const version = '0.4.0';
 for (const label of document.querySelectorAll('.version')) label.textContent = 'Wersja ' + version;
 const weapons = {
   revolver: { name: 'Rewolwer', capacity: 6, reload: .82, inaccuracy: .042, damage: 6, interval: .86, range: 520, pellets: 1, spread: 0, info: 'Strzela wolno. Jeden celny strzał pokonuje zombie.' },
@@ -229,7 +229,7 @@ function setMode(next) {
   if (next === 'over') byId('retry').focus();
   if (next === 'play') document.activeElement?.blur();
   if (next === 'question') byId('answer').focus();
-  if (next === 'reward') (byId('choices').firstElementChild || byId('skip')).focus();
+  if (next === 'reward') (byId('choices').querySelector('button:not(:disabled)') || byId('skip')).focus();
 }
 function menu() {
   setMode('menu');
@@ -323,28 +323,41 @@ const maxHp = () => 10 + (game.playerLevels.health || 0);
 const boost = level => 1 + (level || 0) / 5;
 const magazine = weapon => Math.round(weapons[weapon.id].capacity * boost(weapon.levels.capacity));
 
-function makeQuestion() {
-  let a, b;
-  if (Math.random() < .18) {
-    a = b = 11 + Math.floor(Math.random() * 10);
-  } else {
-    a = 1 + Math.floor(Math.random() * 10);
-    b = 1 + Math.floor(Math.random() * 10);
-  }
+const questions = { table: [], squares: [] };
+function addQuestions(pool, a, b) {
   const product = a * b;
-  const variants = [
+  pool.push(
     { text: a + ' × ' + b + ' = ?', answer: product },
     { text: a + ' × □ = ' + product, answer: b },
     { text: '□ × ' + b + ' = ' + product, answer: a },
     { text: product + ' ÷ ' + b + ' = ?', answer: a }
-  ];
-  return variants[Math.floor(Math.random() * variants.length)];
+  );
 }
-function collectStar() {
-  game.question = makeQuestion();
-  byId('equation').textContent = game.question.text;
+for (let a = 1; a <= 10; a++) {
+  for (let b = 1; b <= 10; b++) addQuestions(questions.table, a, b);
+}
+for (let a = 11; a <= 20; a++) addQuestions(questions.squares, a, a);
+
+function collectStar(reroll = false) {
+  const excluded = new Set(reroll ? game.questions.map(question => question.text) : []);
+  game.previousChoices = reroll ? game.choices.map(choice => choice?.id) : [];
+  game.answers = [];
+  game.rewardReroll = reroll;
+  game.questions = Array.from({ length: 3 }, () => {
+    const pool = Math.random() < .18 ? questions.squares : questions.table;
+    const available = pool.filter(question => !excluded.has(question.text));
+    const question = pick(available);
+    excluded.add(question.text);
+    return question;
+  });
+  showQuestion();
+}
+function showQuestion(feedback = '') {
+  const index = game.answers.length;
+  byId('question-title').textContent = 'Pytanie ' + (index + 1) + ' z 3';
+  byId('equation').textContent = game.questions[index].text;
   byId('answer').value = '';
-  byId('feedback').textContent = '';
+  byId('feedback').textContent = feedback;
   setMode('question');
 }
 function editAnswer(token) {
@@ -366,12 +379,16 @@ byId('question-form').onsubmit = event => {
   event.preventDefault();
   if (mode !== 'question') return;
   const answer = byId('answer').value;
-  if (!/^\d+$/.test(answer) || Number(answer) !== game.question.answer) {
-    byId('feedback').textContent = answer ? 'Spróbuj ponownie. Wpisz wynik jako liczbę.' : 'Wpisz odpowiedź.';
+  if (!answer) {
+    byId('feedback').textContent = 'Wpisz odpowiedź.';
     byId('answer').focus();
     return;
   }
-  openReward();
+  const correct = /^\d+$/.test(answer) && Number(answer) === game.questions[game.answers.length].answer;
+  game.answers.push(correct);
+  if (game.answers.length === 3) openReward();
+  else showQuestion(correct ? 'Poprzednia odpowiedź poprawna.' : 'Poprzednia odpowiedź błędna.');
+
 };
 byId('abandon').onclick = () => setMode('play');
 
@@ -401,24 +418,23 @@ function rollUpgrades(previous = []) {
   while (choices.length < 3 && (fresh.length || repeats.length)) {
     choices.push(pick(fresh.length ? fresh : repeats));
   }
-  game.choices = choices;
-  game.banMode = false;
-  renderReward();
+  game.choices = Array.from({ length: 3 }, (_, index) => choices[index] || null);
 }
 function openReward() {
   const remaining = Object.keys(weapons).filter(id => !game.arsenal.some(weapon => weapon.id === id));
-  const offerWeapons = remaining.length > 0 &&
+  const offerWeapons = !game.rewardReroll && game.answers.some(Boolean) && remaining.length > 0 &&
     Math.random() < Math.min(1, ++game.weaponProgress / 10);
+  game.weaponOffer = offerWeapons;
   byId('reward-title').textContent = offerWeapons ? 'Wybierz broń' : 'Wybierz nagrodę';
   if (offerWeapons) {
     game.weaponProgress = 0;
     game.choices = Array.from({ length: 3 }, (_, index) =>
-      index < remaining.length ? { weapon: remaining[index] } : { empty: true });
-    game.banMode = false;
-    renderReward();
+      index < remaining.length ? { weapon: remaining[index] } : null);
   } else {
-    rollUpgrades();
+    rollUpgrades(game.previousChoices);
   }
+  game.banMode = false;
+  renderReward();
   setMode('reward');
 }
 function upgradeDescription(choice, next) {
@@ -438,48 +454,48 @@ function upgradeDescription(choice, next) {
 function renderReward() {
   const list = byId('choices');
   list.replaceChildren();
-  for (const choice of game.choices) {
+  for (const [index, choice] of game.choices.entries()) {
     const button = document.createElement('button');
-    if (choice.empty) {
+    const slot = 'Pole ' + (index + 1) + ' · ';
+    if (!game.answers[index] || !choice) {
       button.disabled = true;
-      button.setAttribute('aria-label', 'Brak kolejnej dostępnej broni');
+      button.textContent = slot + (game.answers[index] ? 'Brak nagrody' : 'Zablokowane');
     } else if (choice.weapon) {
-      button.textContent = 'Nowa broń · ' + weapons[choice.weapon].name;
-      button.disabled = game.banMode;
+      button.textContent = slot + weapons[choice.weapon].name;
     } else {
       const next = (choice.levels[choice.stat] || 0) + 1;
-      button.textContent = (game.banMode ? 'Zbanuj: ' : '') + choice.name + ' · ' + next + '/' + choice.max;
+      button.textContent = slot + (game.banMode ? 'Zbanuj: ' : '') + choice.name + ' · ' + next + '/' + choice.max;
       const detail = document.createElement('small');
       detail.style.display = 'block';
       detail.textContent = upgradeDescription(choice, next);
       button.append(detail);
     }
-    if (!choice.empty) button.onclick = () => chooseReward(choice);
+    if (!button.disabled) button.onclick = () => chooseReward(index);
     list.append(button);
   }
-  const weaponOffer = game.choices.some(choice => choice.weapon);
-  const hasUpgrades = game.choices.some(choice => choice.id);
-  const canReroll = !weaponOffer && upgradePool().some(entry => !game.choices.some(choice => choice.id === entry.id));
-  byId('ban').hidden = byId('reroll').hidden = weaponOffer;
+  const hasUpgrades = game.choices.some((choice, index) => choice?.id && game.answers[index]);
+  byId('ban').hidden = byId('reroll').hidden = game.weaponOffer;
   byId('ban').disabled = !game.bans || !hasUpgrades;
   byId('ban').setAttribute('aria-pressed', String(game.banMode));
   byId('ban').textContent = (game.banMode ? 'Anuluj banowanie' : 'Zbanuj ulepszenia') + ' (' + game.bans + ')';
-  byId('reroll').disabled = !game.rerolls || !canReroll;
+  byId('reroll').disabled = !game.rerolls || !upgradePool().length;
   byId('reroll').textContent = 'Losuj jeszcze raz (' + game.rerolls + ')';
   byId('reward-status').textContent = game.banMode ? 'Wskaż ulepszenie do zbanowania.' :
-    (game.choices.length ? '' : 'Brak dostępnych ulepszeń.');
+    'Poprawne odpowiedzi: ' + game.answers.filter(Boolean).length + '/3';
 }
-function chooseReward(choice) {
+function chooseReward(index) {
+  const choice = game.choices[index];
+  if (mode !== 'reward' || !choice || !game.answers[index]) return;
   if (game.banMode) {
     if (choice.weapon || !game.bans) return;
     game.bans--;
     game.banned.add(choice.id);
-    game.choices = game.choices.filter(entry => entry !== choice);
+    game.choices[index] = null;
     game.banMode = false;
-    if (!game.choices.some(entry => !entry.weapon)) setMode('play');
+    if (!game.choices.some((entry, slot) => entry?.id && game.answers[slot])) setMode('play');
     else {
       renderReward();
-      (byId('choices').firstElementChild || byId('skip')).focus();
+      (byId('choices').querySelector('button:not(:disabled)') || byId('skip')).focus();
     }
     return;
   }
@@ -497,9 +513,9 @@ byId('ban').onclick = () => {
   if (game.banMode) byId('choices').querySelector('button:not(:disabled)')?.focus();
 };
 byId('reroll').onclick = () => {
+  if (mode !== 'reward' || game.weaponOffer || !game.rerolls || !upgradePool().length) return;
   game.rerolls--;
-  rollUpgrades(game.choices.map(choice => choice.id));
-  (byId('choices').firstElementChild || byId('skip')).focus();
+  collectStar(true);
 };
 byId('skip').onclick = () => setMode('play');
 
@@ -656,7 +672,7 @@ function collectXp() {
   });
   while (game.xp >= game.xpNeeded) {
     game.xp -= game.xpNeeded;
-    game.xpNeeded += 6;
+    game.xpNeeded = Math.min(100, game.xpNeeded + 6);
     game.level++;
     spawnStar();
   }
